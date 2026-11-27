@@ -39,7 +39,7 @@ Use `staff` or `kitchen` in place of `admin` for the other roles. Never grant a 
 
 ### 2. Configure Vercel
 
-Import `Midnight2003/kape-ni-matawaran` into Vercel with the repository root as the project root. Use the **Other** framework preset; no build command or output directory is required. Vercel serves the static HTML files and deploys `api/index.mjs` as a Node.js function. `vercel.json` forwards `/api/*` requests to that shared handler.
+The Vercel project `kape-ni-matawaran` is linked to `Midnight2003/kape-ni-matawaran` at the repository root. Vercel detected the Node runtime; no build command or output directory is required. It serves the static HTML files and deploys `api/index.mjs` as a Node.js function. `vercel.json` forwards `/api/*` requests to that shared handler. No deployment has been made yet.
 
 Set these project environment variables for Preview and Production:
 
@@ -53,6 +53,8 @@ Set these project environment variables for Preview and Production:
 | `STRIPE_WEBHOOK_SECRET` | For card payments | Signing secret for the deployed webhook endpoint |
 
 Never use a `NEXT_PUBLIC_*` variable for the Supabase secret key. Keep all secret values in Vercel's encrypted environment settings, not in source control or browser code. Redeploy after setting or changing environment variables.
+
+`SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` are already configured for Vercel Production and Development. Add the remaining server-only Supabase and Stripe values in Vercel Project Settings → Environment Variables. Configure Preview values separately if using Preview deployments.
 
 In Stripe, configure a webhook to send `payment_intent.succeeded` and `payment_intent.payment_failed` to `https://YOUR_DOMAIN/api/payments/webhook`. Card payments remain pending until the server verifies the signed webhook and confirms the amount and currency against the saved order.
 

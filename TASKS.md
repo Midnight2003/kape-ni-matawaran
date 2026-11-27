@@ -25,6 +25,9 @@
 - [x] Add transactional production schema, server-side role checks and Stripe webhook verification
 - [x] Document Vercel deployment and environment configuration
 - [x] Create dedicated Supabase project and apply/verify production schema migrations
-- [ ] Authenticate/link the Vercel project and smoke-test rewrite/function routing
+- [x] Link Vercel project to GitHub repository
+- [x] Configure public Supabase URL and publishable key for Production and Development
+- [ ] Add server-only Supabase and Stripe secrets; configure Preview environment if needed
+- [ ] Deploy and smoke-test Vercel rewrite/function routing
 - [ ] Disable public Auth signups; provision the initial staff account and real menu/table/promotion data
-- [ ] Configure Vercel project variables and run production-like customer, staff and payment tests
+- [ ] Run production-like customer, staff and Stripe sandbox tests
