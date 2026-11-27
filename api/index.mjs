@@ -1,0 +1,404 @@
+import { createClient } from "@supabase/supabase-js";
+import Stripe from "stripe";
+import QRCode from "qrcode";
+
+const json = (body, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+  });
+
+function clients() {
+  const url = process.env.SUPABASE_URL;
+  const secretKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY;
+  if (!url || !secretKey || !publishableKey) throw new Error("Supabase environment variables are not configured");
+  const service = createClient(url, secretKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  const publicClient = createClient(url, publishableKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  return { service, publicClient };
+}
+
+function assertNoError(error) {
+  if (!error) return;
+  const status = error.code === "23505" ? 409
+    : ["P0001", "22P02", "22003", "22023", "23503", "23514"].includes(error.code) ? 400
+      : 500;
+  throw Object.assign(new Error(error.message), { status });
+}
+
+async function getOrder(service, id) {
+  const { data: order, error } = await service.from("orders")
+    .select("*, tables(table_number)")
+    .eq("id", id)
+    .maybeSingle();
+  assertNoError(error);
+  if (!order) return null;
+  const [{ data: items, error: itemsError }, { data: history, error: historyError }] = await Promise.all([
+    service.from("order_items").select("*").eq("order_id", id).order("id"),
+    service.from("order_status_history").select("status,changed_at").eq("order_id", id).order("changed_at"),
+  ]);
+  assertNoError(itemsError);
+  assertNoError(historyError);
+  return { ...order, table_number: order.tables?.table_number || null, items, history };
+}
+
+async function requireStaff(request, allowedRoles) {
+  const authorization = request.headers.get("authorization") || "";
+  const token = authorization.replace(/^Bearer\s+/i, "");
+  if (!token) throw Object.assign(new Error("Authentication required"), { status: 401 });
+  const { service } = clients();
+  const { data: userData, error: authError } = await service.auth.getUser(token);
+  if (authError || !userData.user) throw Object.assign(new Error("Session expired"), { status: 401 });
+  const { data: profile, error } = await service.from("staff_profiles")
+    .select("display_name,roles(name)")
+    .eq("user_id", userData.user.id)
+    .maybeSingle();
+  assertNoError(error);
+  const role = profile?.roles?.name;
+  if (!role || !allowedRoles.includes(role)) throw Object.assign(new Error("Forbidden"), { status: 403 });
+  return { service, user: userData.user, profile, role };
+}
+
+async function validatePromotion(service, code, subtotal) {
+  if (!code) return { discount: 0, promotion: null };
+  if (!/^[a-z0-9_-]{1,32}$/i.test(code)) throw new Error("Invalid promotional code");
+  const { data: promotion, error } = await service.from("promotions")
+    .select("*").ilike("code", code).eq("active", true).maybeSingle();
+  assertNoError(error);
+  const now = Date.now();
+  if (!promotion || (promotion.starts_at && Date.parse(promotion.starts_at) > now)
+      || (promotion.expires_at && Date.parse(promotion.expires_at) <= now)) {
+    throw new Error("Invalid or expired promotional code");
+  }
+  const rawDiscount = promotion.discount_type === "percent"
+    ? subtotal * Number(promotion.discount_value) / 100
+    : Number(promotion.discount_value);
+  return { discount: Math.min(subtotal, Math.round(rawDiscount * 100) / 100), promotion };
+}
+
+async function handle(request) {
+  const url = new URL(request.url);
+  const route = (url.searchParams.get("route") || url.pathname.replace(/^\/api\/?/, "")).replace(/^\/+|\/+$/g, "");
+  const method = request.method.toUpperCase();
+  let body = {};
+  if (method !== "GET" && method !== "HEAD" && route !== "payments/webhook") {
+    try { body = await request.json(); }
+    catch { return json({ error: "Request body must be valid JSON" }, 400); }
+  }
+
+  if (method === "GET" && route === "health") {
+    try {
+      const { service } = clients();
+      const { error } = await service.from("categories").select("id").limit(1);
+      assertNoError(error);
+      return json({ ready: true });
+    } catch (error) {
+      console.error("API health check failed", error);
+      return json({ ready: false }, 503);
+    }
+  }
+
+  const { service, publicClient } = clients();
+
+  if (method === "GET" && route === "categories") {
+    const { data, error } = await service.from("categories").select("id,name,sort_order").order("sort_order").order("name");
+    assertNoError(error);
+    return json(data);
+  }
+
+  if (method === "GET" && route === "products") {
+    const category = url.searchParams.get("category");
+    const search = url.searchParams.get("search");
+    let query = service.from("products")
+      .select("*,categories(name),product_sizes(*),product_options(*)")
+      .order("featured", { ascending: false }).order("name");
+    if (category) {
+      const { data: categoryRow, error } = await service.from("categories").select("id").eq("name", category).maybeSingle();
+      assertNoError(error);
+      if (!categoryRow) return json([]);
+      query = query.eq("category_id", categoryRow.id);
+    }
+    const safeSearch = (search || "").replace(/[^a-z0-9\s-]/gi, "").trim().slice(0, 80);
+    if (safeSearch) query = query.or(`name.ilike.%${safeSearch}%,description.ilike.%${safeSearch}%`);
+    const { data, error } = await query;
+    assertNoError(error);
+    return json(data.map(product => ({
+      ...product,
+      category: product.categories?.name || "",
+      sizes: product.product_sizes || [],
+      options: product.product_options || [],
+    })));
+  }
+
+  if (method === "GET" && route === "tables/validate") {
+    const number = url.searchParams.get("number");
+    const token = url.searchParams.get("token");
+    if (!number || !token) return json({ valid: false, error: "Scan a valid table QR code or choose takeout" }, 400);
+    const { data, error } = await service.from("tables").select("id,table_number,name,active,qr_token")
+      .eq("table_number", number).eq("qr_token", token).maybeSingle();
+    assertNoError(error);
+    if (!data) return json({ valid: false, error: "Invalid table QR code" }, 404);
+    if (!data.active) return json({ valid: false, error: "This table is not accepting orders" }, 410);
+    return json({ valid: true, table: data });
+  }
+
+  if (method === "GET" && route === "promotions/validate") {
+    const subtotal = Number(url.searchParams.get("subtotal"));
+    if (!Number.isFinite(subtotal) || subtotal < 0) return json({ valid: false, error: "Invalid subtotal" }, 400);
+    try {
+      const result = await validatePromotion(service, url.searchParams.get("code"), subtotal);
+      return json({ valid: true, discount: result.discount, code: result.promotion?.code });
+    } catch (error) {
+      return json({ valid: false, error: error.message }, 400);
+    }
+  }
+
+  if (method === "POST" && route === "orders") {
+    const { data: orderId, error } = await service.rpc("create_order", { p_payload: body });
+    assertNoError(error);
+    const order = await getOrder(service, orderId);
+    return json(order, 201);
+  }
+
+  if (route === "orders" && method === "GET") {
+    const { service: staffService } = await requireStaff(request, ["staff", "admin", "kitchen"]);
+    const { data: orders, error } = await staffService.from("orders")
+      .select("*,tables(table_number),order_items(*)").order("created_at", { ascending: false });
+    assertNoError(error);
+    return json(orders.map(order => ({ ...order, table_number: order.tables?.table_number || null })));
+  }
+
+  const orderMatch = route.match(/^orders\/([0-9a-f-]{36})$/i);
+  if (orderMatch && method === "GET") {
+    const order = await getOrder(service, orderMatch[1]);
+    return order ? json(order) : json({ error: "Order not found" }, 404);
+  }
+  if (orderMatch && method === "PATCH") {
+    const { service: staffService, user } = await requireStaff(request, ["staff", "admin", "kitchen"]);
+    const { error } = await staffService.rpc("set_order_status", {
+      p_order_id: orderMatch[1], p_status: body.status, p_actor: user.id,
+    });
+    assertNoError(error);
+    return json(await getOrder(staffService, orderMatch[1]));
+  }
+
+  if (method === "POST" && route === "auth/login") {
+    const email = String(body.email || "").trim().toLowerCase();
+    const password = String(body.password || "");
+    if (!email || !password) return json({ error: "Email and password are required" }, 400);
+    const { data, error } = await publicClient.auth.signInWithPassword({ email, password });
+    if (error || !data.session) return json({ error: "Invalid credentials" }, 401);
+    const { data: profile, error: profileError } = await service.from("staff_profiles")
+      .select("display_name,roles(name)").eq("user_id", data.user.id).maybeSingle();
+    assertNoError(profileError);
+    if (!profile?.roles?.name) {
+      await publicClient.auth.signOut();
+      return json({ error: "This account is not authorized for staff access" }, 403);
+    }
+    return json({
+      token: data.session.access_token,
+      refreshToken: data.session.refresh_token,
+      user: { id: data.user.id, name: profile.display_name, email: data.user.email, role: profile.roles.name },
+    });
+  }
+
+  if (method === "POST" && route === "auth/refresh") {
+    const refreshToken = String(body.refreshToken || "");
+    if (!refreshToken) return json({ error: "Refresh token is required" }, 400);
+    const { data, error } = await publicClient.auth.refreshSession({ refresh_token: refreshToken });
+    if (error || !data.session) return json({ error: "Session expired. Please sign in again." }, 401);
+    const { data: profile, error: profileError } = await service.from("staff_profiles")
+      .select("display_name,roles(name)").eq("user_id", data.user.id).maybeSingle();
+    assertNoError(profileError);
+    if (!profile?.roles?.name) return json({ error: "This account is not authorized for staff access" }, 403);
+    return json({
+      token: data.session.access_token,
+      refreshToken: data.session.refresh_token,
+      user: { id: data.user.id, name: profile.display_name, email: data.user.email, role: profile.roles.name },
+    });
+  }
+
+  if (method === "GET" && route === "payment-methods") {
+    const configured = Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_PUBLISHABLE_KEY);
+    return json({ cash: true, card: configured, digitalWallet: configured, publishableKey: configured ? process.env.STRIPE_PUBLISHABLE_KEY : null });
+  }
+
+  if (method === "POST" && route === "payments/create") {
+    if (!process.env.STRIPE_SECRET_KEY) return json({ error: "Online payment is not configured" }, 503);
+    const order = await getOrder(service, body.orderId);
+    if (!order) return json({ error: "Order not found" }, 404);
+    if (order.payment_status === "paid") return json({ error: "Order is already paid" }, 409);
+    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+    try {
+      const intent = await stripe.paymentIntents.create({
+        amount: Math.round(Number(order.total) * 100),
+        currency: "php",
+        automatic_payment_methods: { enabled: true },
+        metadata: { orderId: order.id, orderNumber: order.order_number },
+      }, { idempotencyKey: `order-${order.id}` });
+      const { error } = await service.from("payments").upsert({
+        order_id: order.id, provider: "stripe", provider_reference: intent.id,
+        amount: order.total, status: intent.status,
+      }, { onConflict: "provider_reference" });
+      assertNoError(error);
+      const { error: orderUpdateError } = await service.from("orders")
+        .update({ payment_method: "stripe", payment_status: "pending", updated_at: new Date().toISOString() })
+        .eq("id", order.id);
+      assertNoError(orderUpdateError);
+      return json({ clientSecret: intent.client_secret });
+    } catch (error) {
+      await service.rpc("cancel_unpaid_order", { p_order_id: order.id });
+      throw error;
+    }
+  }
+
+  if (method === "POST" && route === "payments/webhook") {
+    if (!process.env.STRIPE_SECRET_KEY || !process.env.STRIPE_WEBHOOK_SECRET) return json({ error: "Stripe webhook is not configured" }, 503);
+    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+    const signature = request.headers.get("stripe-signature");
+    if (!signature) return json({ error: "Missing Stripe signature" }, 400);
+    let event;
+    try {
+      event = stripe.webhooks.constructEvent(await request.text(), signature, process.env.STRIPE_WEBHOOK_SECRET);
+    } catch {
+      return json({ error: "Invalid Stripe webhook signature" }, 400);
+    }
+    if (["payment_intent.succeeded", "payment_intent.payment_failed"].includes(event.type)) {
+      const intent = event.data.object;
+      const { error } = await service.rpc("record_stripe_event", {
+        p_intent_id: intent.id, p_event_type: event.type, p_event: intent,
+      });
+      assertNoError(error);
+    }
+    return json({ received: true });
+  }
+
+  if (method === "GET" && route === "admin/dashboard") {
+    const { service: staffService } = await requireStaff(request, ["staff", "admin", "kitchen"]);
+    const [{ count: totalOrders, error: orderError }, { count: activeOrders, error: activeError }, { data: paid, error: paidError }] = await Promise.all([
+      staffService.from("orders").select("id", { count: "exact", head: true }),
+      staffService.from("orders").select("id", { count: "exact", head: true }).in("status", ["pending", "accepted", "preparing"]),
+      staffService.from("orders").select("total").eq("payment_status", "paid"),
+    ]);
+    assertNoError(orderError); assertNoError(activeError); assertNoError(paidError);
+    return json({ totalOrders, activeOrders, totalSales: paid.reduce((sum, row) => sum + Number(row.total), 0) });
+  }
+
+  if (route === "admin/tables" && method === "GET") {
+    const { service: staffService } = await requireStaff(request, ["admin", "staff"]);
+    const { data, error } = await staffService.from("tables").select("*").order("table_number");
+    assertNoError(error);
+    return json(data);
+  }
+  if (route === "admin/tables" && method === "POST") {
+    const { service: staffService } = await requireStaff(request, ["admin"]);
+    if (!String(body.tableNumber || "").trim()) return json({ error: "Table number is required" }, 400);
+    const { data, error } = await staffService.from("tables").insert({
+      table_number: String(body.tableNumber).trim(), name: body.name || "", active: body.active !== false,
+    }).select("*").single();
+    assertNoError(error);
+    return json(data, 201);
+  }
+
+  const tableMatch = route.match(/^admin\/tables\/(\d+)$/);
+  if (tableMatch && method === "PATCH") {
+    const { service: staffService } = await requireStaff(request, ["admin", "staff"]);
+    const update = {};
+    if (body.tableNumber !== undefined) update.table_number = String(body.tableNumber).trim();
+    if (body.name !== undefined) update.name = String(body.name);
+    if (body.active !== undefined) update.active = Boolean(body.active);
+    const { data, error } = await staffService.from("tables").update(update).eq("id", Number(tableMatch[1])).select("*").maybeSingle();
+    assertNoError(error);
+    return data ? json(data) : json({ error: "Table not found" }, 404);
+  }
+
+  if (route === "admin/products" && method === "POST") {
+    const { service: staffService } = await requireStaff(request, ["admin", "staff"]);
+    const { data: category, error: categoryError } = await staffService.from("categories").select("id").eq("name", body.category).maybeSingle();
+    assertNoError(categoryError);
+    if (!category || !String(body.name || "").trim() || !Number.isFinite(Number(body.price)) || Number(body.price) < 0) {
+      return json({ error: "Valid category, product name and non-negative price are required" }, 400);
+    }
+    const { data, error } = await staffService.from("products").insert({
+      name: String(body.name).trim(), description: body.description || "", category_id: category.id,
+      price: Number(body.price), image_url: body.imageUrl || null, available: body.available !== false,
+      featured: Boolean(body.featured), stock: Math.max(0, Math.floor(Number(body.stock) || 0)),
+    }).select("*").single();
+    assertNoError(error);
+    return json(data, 201);
+  }
+  const productMatch = route.match(/^admin\/products\/(\d+)$/);
+  if (productMatch && method === "PATCH") {
+    const { service: staffService } = await requireStaff(request, ["admin", "staff"]);
+    const update = {};
+    for (const [source, target] of [["name","name"],["description","description"],["imageUrl","image_url"],["available","available"],["featured","featured"],["stock","stock"],["price","price"]]) {
+      if (body[source] !== undefined) update[target] = body[source];
+    }
+    if (body.category) {
+      const { data: category, error } = await staffService.from("categories").select("id").eq("name", body.category).maybeSingle();
+      assertNoError(error);
+      if (!category) return json({ error: "Category not found" }, 400);
+      update.category_id = category.id;
+    }
+    const { data, error } = await staffService.from("products").update(update).eq("id", Number(productMatch[1])).select("*").maybeSingle();
+    assertNoError(error);
+    return data ? json(data) : json({ error: "Product not found" }, 404);
+  }
+  if (productMatch && method === "DELETE") {
+    const { service: staffService } = await requireStaff(request, ["admin"]);
+    const { data, error } = await staffService.from("products").update({ available: false, stock: 0 })
+      .eq("id", Number(productMatch[1])).select("id").maybeSingle();
+    assertNoError(error);
+    return data ? json({ deleted: true }) : json({ error: "Product not found" }, 404);
+  }
+
+  if (route === "admin/promotions" && method === "GET") {
+    const { service: staffService } = await requireStaff(request, ["admin", "staff"]);
+    const { data, error } = await staffService.from("promotions").select("*").order("expires_at", { ascending: false });
+    assertNoError(error);
+    return json(data);
+  }
+  if (route === "admin/promotions" && method === "POST") {
+    const { service: staffService } = await requireStaff(request, ["admin"]);
+    const code = String(body.code || "").trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{1,32}$/.test(code) || !["percent", "fixed"].includes(body.discountType)
+      || !Number.isFinite(Number(body.discountValue)) || Number(body.discountValue) < 0) {
+      return json({ error: "Valid code, discount type and non-negative value are required" }, 400);
+    }
+    const { data, error } = await staffService.from("promotions").insert({
+      code, description: body.description || "", discount_type: body.discountType,
+      discount_value: Number(body.discountValue), starts_at: body.startsAt || null,
+      expires_at: body.expiresAt || null, active: body.active !== false,
+    }).select("*").single();
+    assertNoError(error);
+    return json(data, 201);
+  }
+
+  if (route === "admin/qr" && method === "GET") {
+    const { service: staffService } = await requireStaff(request, ["admin", "staff"]);
+    const { data: tables, error } = await staffService.from("tables").select("table_number,qr_token").eq("active", true);
+    assertNoError(error);
+    const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
+    const protocol = request.headers.get("x-forwarded-proto") || "https";
+    if (!host) throw new Error("Cannot determine public application URL");
+    const baseUrl = `${protocol}://${host}`;
+    const codes = await Promise.all(tables.map(async table => {
+      const target = `${baseUrl}/?table=${encodeURIComponent(table.table_number)}&token=${encodeURIComponent(table.qr_token)}`;
+      return { table: table.table_number, dataUrl: await QRCode.toDataURL(target, { width: 300, margin: 1 }) };
+    }));
+    return json(codes);
+  }
+
+  return json({ error: "Not found" }, 404);
+}
+
+export default {
+  async fetch(request) {
+    try {
+      return await handle(request);
+    } catch (error) {
+      console.error("API request failed", error);
+      return json({ error: error.message || "Internal server error" }, error.status || 500);
+    }
+  },
+};

@@ -21,3 +21,9 @@
 - [ ] Add product image upload storage
 - [ ] Add dedicated kitchen-only navigation view
 - [ ] Add automated API integration test suite
+- [x] Add Vercel serverless API backed by Supabase Postgres and Auth
+- [x] Add transactional production schema, server-side role checks and Stripe webhook verification
+- [x] Document Vercel deployment and environment configuration
+- [ ] Validate Supabase migration locally and smoke-test Vercel rewrite/function routing
+- [ ] Select and activate a Supabase production project; deploy migration and provision real menu/table data
+- [ ] Configure Vercel project variables and run production-like customer, staff and payment tests

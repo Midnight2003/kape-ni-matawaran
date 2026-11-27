@@ -48,7 +48,7 @@
     </main>
     <aside class="cart" id="cart">
       <div class="cart-head"><h2>Your order</h2><span class="cart-count" id="cartCount">0 items</span></div>
-      <div class="order-type"><button class="active" data-order-type="dine-in">Dine In</button><button data-order-type="takeout">Take Out</button></div>
+      <div class="order-type"><button data-order-type="dine-in" disabled>Dine In</button><button class="active" data-order-type="takeout">Take Out</button></div>
       <div class="cart-items" id="cartItems"></div>
       <div class="promo"><input id="promoCode" placeholder="Promo code"><button id="applyPromo">Apply</button></div>
       <div class="summary"><div class="summary-row"><span>Subtotal</span><span id="subtotal">₱0.00</span></div><div class="summary-row"><span>Discount</span><span id="discount">-₱0.00</span></div><div class="summary-row total"><span>Total</span><span id="total">₱0.00</span></div></div>
@@ -62,7 +62,7 @@
   </div>
 
   <div class="overlay" id="checkoutModal">
-    <div class="modal checkout-modal"><button class="close" id="closeCheckout">×</button><h2>Checkout</h2><div id="checkoutSummary"></div><div class="field"><label>Order notes</label><textarea id="orderNotes" rows="2" placeholder="Optional instructions"></textarea></div><div class="field"><label>Payment method</label><div class="payments" id="payments"></div></div><div id="cardFields" style="display:none"><div class="field"><label>Cardholder name</label><input id="cardName" autocomplete="cc-name"></div><div class="field"><label>Card number</label><input id="cardNumber" inputmode="numeric" autocomplete="cc-number" maxlength="19"></div></div><div class="error" id="checkoutError"></div><div class="modal-foot"><div><small>Total due</small><div class="price" id="checkoutTotal">₱0.00</div></div><button id="placeOrder">Place order</button></div></div>
+    <div class="modal checkout-modal"><button class="close" id="closeCheckout">×</button><h2>Checkout</h2><div id="checkoutSummary"></div><div class="field"><label>Order notes</label><textarea id="orderNotes" rows="2" placeholder="Optional instructions"></textarea></div><div class="field"><label>Payment method</label><div class="payments" id="payments"></div></div><div id="cardFields" style="display:none"><div class="field"><label>Secure online payment</label><div id="stripePaymentElement"></div><small>Your payment details are sent directly to Stripe and are never stored by this app.</small></div></div><div class="error" id="checkoutError"></div><div class="modal-foot"><div><small>Total due</small><div class="price" id="checkoutTotal">₱0.00</div></div><button id="placeOrder">Place order</button></div></div>
   </div>
 
   <div class="overlay" id="confirmationModal">
@@ -79,7 +79,7 @@
       meal:"https://images.unsplash.com/photo-1528736235302-52922df5c122?auto=format&fit=crop&w=700&q=85",
       general:"https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=700&q=85"
     };
-    let products=[],categories=[],cart=[],discount=0,promoCode=null,orderType="dine-in",activeProduct=null,sizeId=null,temp="Hot",qty=1,activeAddOns=new Set(),activeOrder=null,paymentMethod="cash";
+    let products=[],categories=[],cart=[],discount=0,promoCode=null,orderType="takeout",validDineInTable=false,activeProduct=null,sizeId=null,temp="Hot",qty=1,activeAddOns=new Set(),activeOrder=null,pendingPaymentOrder=null,paymentMethod="cash",stripeClient=null,stripeElements=null,stripePaymentElement=null;
     try{cart=JSON.parse(localStorage.getItem("kape-cart")||"[]")}catch{}
 
     async function api(path,options={}){
@@ -106,7 +106,7 @@
     }
     function renderProducts(){
       const active=$(".filter.active")?.dataset.category||"All",query=$("#search").value.trim().toLowerCase();
-      const filtered=products.filter(p=>(active==="All"||p.category===active)&&(!query||p.name.toLowerCase().includes(query)||p.description.toLower?.()?.includes?.(query)));
+      const filtered=products.filter(p=>(active==="All"||p.category===active)&&(!query||p.name.toLowerCase().includes(query)||(p.description||"").toLowerCase().includes(query)));
       $("#itemCount").textContent=`${filtered.length} items`;
       $("#productGrid").innerHTML=filtered.map(p=>{
         const image=p.image_url||fallbackImages[p.category?.toLowerCase()?.includes("pastr")?"pastry":p.category?.toLowerCase()?.includes("meal")?"meal":p.category?.toLowerCase()?.includes("coffee")?"coffee":"general"];
@@ -168,7 +168,12 @@
       if(plus)cart[Number(plus.dataset.plus)].quantity++;
       renderCart();
     };
-    $$(".order-type button").forEach(b=>b.onclick=()=>{$$(".order-type button").forEach(x=>x.classList.remove("active"));b.classList.add("active");orderType=b.dataset.orderType;const v=$("#tableValue");if(orderType==="takeout"){v.textContent="Takeout · counter pickup"}else if(new URLSearchParams(location.search).get("table")){v.textContent="Table "+new URLSearchParams(location.search).get("table")}else v.textContent="Table 05 · dine in"});
+    $$(".order-type button").forEach(b=>b.onclick=()=>{
+      if(b.dataset.orderType==="dine-in"&&!validDineInTable)return;
+      $$(".order-type button").forEach(x=>x.classList.remove("active"));b.classList.add("active");
+      orderType=b.dataset.orderType;
+      $("#tableValue").textContent=orderType==="takeout"?"Takeout · counter pickup":"Table "+new URLSearchParams(location.search).get("table")+" · dine in";
+    });
     $("#applyPromo").onclick=async()=>{
       try{const result=await api("/api/promotions/validate?code="+encodeURIComponent($("#promoCode").value.trim())+"&subtotal="+subtotal());promoCode=$("#promoCode").value.trim().toUpperCase();discount=Number(result.discount);$("#applyPromo").textContent="Applied";renderCart()}catch(error){promoCode=null;discount=0;$("#applyPromo").textContent="Invalid";toast(error.message);renderCart()}
     };
@@ -176,37 +181,88 @@
 
     async function validateTable(){
       const number=new URLSearchParams(location.search).get("table");
-      if(!number){$("#tableValue").textContent="Table 05 · dine in";return}
-      try{const r=await api("/api/tables/validate?number="+encodeURIComponent(number));if(r.valid){$("#tableLabel").textContent="Validated table";$("#tableValue").textContent="Table "+r.table.table_number+" · dine in";orderType="dine-in"}else throw new Error("Table is inactive")}catch(error){$("#tableLabel").textContent="Table unavailable";$("#tableValue").textContent=error.message;$("#checkout").disabled=true;toast(error.message)}
+      const token=new URLSearchParams(location.search).get("token");
+      if(!number||!token){$("#tableValue").textContent="Takeout · counter pickup";return}
+      try{
+        const r=await api("/api/tables/validate?number="+encodeURIComponent(number)+"&token="+encodeURIComponent(token));
+        if(!r.valid)throw new Error(r.error||"Table is inactive");
+        validDineInTable=true;
+        const dineIn=$('[data-order-type="dine-in"]');dineIn.disabled=false;
+        orderType="dine-in";dineIn.classList.add("active");$('[data-order-type="takeout"]').classList.remove("active");
+        $("#tableLabel").textContent="Validated table";$("#tableValue").textContent="Table "+r.table.table_number+" · dine in";
+      }catch(error){$("#tableLabel").textContent="Table unavailable";$("#tableValue").textContent=error.message;toast(error.message)}
+    }
+    let stripeSdkPromise=null;
+    function loadStripeSdk(){
+      if(window.Stripe)return Promise.resolve(window.Stripe);
+      if(!stripeSdkPromise)stripeSdkPromise=new Promise((resolve,reject)=>{
+        const script=document.createElement("script");script.src="https://js.stripe.com/v3/";script.async=true;
+        script.onload=()=>window.Stripe?resolve(window.Stripe):reject(new Error("Stripe.js failed to load"));
+        script.onerror=()=>reject(new Error("Could not load secure payment form"));
+        document.head.appendChild(script);
+      });
+      return stripeSdkPromise;
+    }
+    async function mountStripeElement(publishableKey){
+      if(stripePaymentElement)return;
+      if(!publishableKey)throw new Error("Online payments are not configured");
+      const Stripe=await loadStripeSdk();
+      stripeClient=Stripe(publishableKey);
+      stripeElements=stripeClient.elements({mode:"payment",amount:Math.round(total()*100),currency:"php"});
+      stripePaymentElement=stripeElements.create("payment");
+      stripePaymentElement.mount("#stripePaymentElement");
     }
     $("#checkout").onclick=async()=>{
       $("#checkoutModal").classList.add("open");
       $("#checkoutSummary").innerHTML=cart.map(i=>`<div style="display:flex;justify-content:space-between;font-size:12px;margin:7px 0"><span>${i.quantity}× ${escapeHtml(i.name)}</span><strong>${pesos(i.unitPrice*i.quantity)}</strong></div>`).join("");
-      try{const methods=await api("/api/payment-methods");$("#payments").innerHTML=(methods.card?`<button class="pay active" data-payment="card">Credit / Debit Card</button>`:"")+`<button class="pay ${methods.card?"":"active"}" data-payment="cash">Pay at counter</button>`;paymentMethod=methods.card?"card":"cash"}catch{$("#payments").innerHTML=`<button class="pay active" data-payment="cash">Pay at counter</button>`}
-      $$(".pay").forEach(b=>b.onclick=()=>{$$(".pay").forEach(x=>x.classList.remove("active"));b.classList.add("active");paymentMethod=b.dataset.payment;$("#cardFields").style.display=paymentMethod==="card"?"block":"none"});
+      try{
+        const methods=await api("/api/payment-methods");
+        $("#payments").innerHTML=(methods.card?`<button class="pay" data-payment="card">Online card / wallet</button>`:"")+`<button class="pay active" data-payment="cash">Pay at counter</button>`;
+        paymentMethod="cash";$("#cardFields").style.display="none";
+        $$(".pay").forEach(b=>b.onclick=async()=>{
+          $$(".pay").forEach(x=>x.classList.remove("active"));b.classList.add("active");
+          paymentMethod=b.dataset.payment;$("#cardFields").style.display=paymentMethod==="card"?"block":"none";
+          if(paymentMethod==="card")try{await mountStripeElement(methods.publishableKey)}catch(error){$("#checkoutError").textContent=error.message}
+        });
+      }catch{$("#payments").innerHTML=`<button class="pay active" data-payment="cash">Pay at counter</button>`}
     };
     $("#closeCheckout").onclick=()=>$("#checkoutModal").classList.remove("open");
     $("#placeOrder").onclick=async()=>{
       $("#checkoutError").textContent="";
       if(!cart.length){$("#checkoutError").textContent="Your order is empty";return}
-      if(paymentMethod==="card"){if($("#cardName").value.trim().length<2||$("#cardNumber").value.replace(/\D/g,"").length<16){$("#checkoutError").textContent="Enter a valid cardholder name and card number";return}}
+      if(paymentMethod==="card"&&(!stripeElements||!stripeClient)){ $("#checkoutError").textContent="Secure payment form is not ready";return}
       $("#placeOrder").disabled=true;$("#placeOrder").textContent="Placing order...";
       try{
         const tableNumber=new URLSearchParams(location.search).get("table");
-        const order=await api("/api/orders",{method:"POST",body:JSON.stringify({tableNumber,orderType,serviceType:orderType==="dine-in"?"Serve to Table":"Counter pickup",paymentMethod,promoCode,notes:$("#orderNotes").value,items:cart.map(i=>({productId:i.productId,quantity:i.quantity,sizeId:i.sizeId,addOnIds:i.addOnIds,temperature:i.temp,specialInstructions:i.specialInstructions}))})});
-        activeOrder=order;
+        const tableToken=new URLSearchParams(location.search).get("token");
+        if(orderType==="dine-in"&&!validDineInTable)throw new Error("Scan an active table QR code or choose takeout");
+        const order=pendingPaymentOrder||await api("/api/orders",{method:"POST",body:JSON.stringify({tableNumber,tableToken,orderType,serviceType:orderType==="dine-in"?"Serve to Table":"Counter pickup",paymentMethod,promoCode,notes:$("#orderNotes").value,items:cart.map(i=>({productId:i.productId,quantity:i.quantity,sizeId:i.sizeId,addOnIds:i.addOnIds,temperature:i.temp,specialInstructions:i.specialInstructions}))})});
+        pendingPaymentOrder=order;activeOrder=order;
         if(paymentMethod==="card"){
           try{
             const intent=await api("/api/payments/create",{method:"POST",body:JSON.stringify({orderId:order.id})});
             if(!intent.clientSecret)throw new Error("Online payment setup is unavailable");
-          }catch(error){throw new Error(error.message)}
+            const returnUrl=new URL(location.href);returnUrl.searchParams.set("orderId",order.id);
+            const result=await stripeClient.confirmPayment({elements:stripeElements,clientSecret:intent.clientSecret,confirmParams:{return_url:returnUrl.toString()},redirect:"if_required"});
+            if(result.error)throw new Error(result.error.message||"Payment was not confirmed");
+            if(!["succeeded","processing","requires_action"].includes(result.paymentIntent?.status))throw new Error("Payment has not completed");
+          }catch(error){pendingPaymentOrder=order;throw new Error(error.message)}
         }
+        const confirmedOrder=paymentMethod==="card"?await api("/api/orders/"+encodeURIComponent(order.id)):order;
+        activeOrder=confirmedOrder;
+        pendingPaymentOrder=null;
         localStorage.removeItem("kape-cart");cart=[];discount=0;promoCode=null;renderCart();
         $("#checkoutModal").classList.remove("open");
-        $("#confirmationText").innerHTML=`Order <strong>${order.id}</strong> · ${pesos(order.total)}<br>Estimated preparation time: ${order.estimated_minutes} minutes`;
-        renderConfirmationStatus(order.status);$("#confirmationModal").classList.add("open");
+        renderOrderConfirmation(confirmedOrder);$("#confirmationModal").classList.add("open");
       }catch(error){$("#checkoutError").textContent=error.message}finally{$("#placeOrder").disabled=false;$("#placeOrder").textContent="Place order"}
     };
+    function renderOrderConfirmation(order){
+      const onlinePayment=order.payment_method==="stripe"||order.payment_method==="card";
+      const paymentText=onlinePayment?`Payment: ${escapeHtml(order.payment_status)}`:"Payment: Pay at counter";
+      $("#confirmationModal h2").textContent=onlinePayment&&order.payment_status!=="paid"?"Order received":"Order confirmed";
+      $("#confirmationText").innerHTML=`Order <strong>${escapeHtml(order.order_number||order.id)}</strong> · ${pesos(order.total)}<br>Estimated preparation time: ${order.estimated_minutes} minutes<br>${paymentText}`;
+      renderConfirmationStatus(order.status);
+    }
     function renderConfirmationStatus(status){
       const steps=["pending","accepted","preparing","ready","completed"],labels=["Order received","Accepted","Being prepared","Ready","Completed"];
       const index=steps.indexOf(status);
@@ -217,8 +273,20 @@
       try{
         activeOrder=await api("/api/orders/"+encodeURIComponent(activeOrder.id));
         renderConfirmationStatus(activeOrder.status);
+        if($("#confirmationModal").classList.contains("open"))renderOrderConfirmation(activeOrder);
         if($("#ordersView").style.display==="block")await loadTrackedOrder();
       }catch{}
+    }
+    async function resumeRedirectedOrder(){
+      const url=new URL(location.href),orderId=url.searchParams.get("orderId");
+      if(!orderId)return;
+      try{
+        activeOrder=await api("/api/orders/"+encodeURIComponent(orderId));
+        pendingPaymentOrder=null;localStorage.removeItem("kape-cart");cart=[];discount=0;promoCode=null;renderCart();
+        renderOrderConfirmation(activeOrder);$("#confirmationModal").classList.add("open");
+        ["orderId","payment_intent","payment_intent_client_secret","redirect_status"].forEach(key=>url.searchParams.delete(key));
+        history.replaceState(null,"",url.pathname+url.search+url.hash);
+      }catch(error){toast(error.message)}
     }
     $("#trackOrder").onclick=async()=>{$("#confirmationModal").classList.remove("open");$("#menuView").style.display="none";$("#ordersView").style.display="block";$("#pageTitle").textContent="My order";$("#pageSubtitle").textContent=activeOrder?.id||"";await loadTrackedOrder()};
     async function loadTrackedOrder(){
@@ -233,8 +301,7 @@
     $$(".nav button[data-view]").forEach(b=>b.onclick=()=>{$$(".nav button[data-view]").forEach(x=>x.classList.remove("active"));b.classList.add("active");if(b.dataset.view==="menu"){$("#menuView").style.display="block";$("#ordersView").style.display="none";$("#pageTitle").textContent="Good morning!";$("#pageSubtitle").textContent="Fresh coffee, made just for you."}else{$("#menuView").style.display="none";$("#ordersView").style.display="block";$("#pageTitle").textContent="My orders";$("#pageSubtitle").textContent="Track your active order";loadTrackedOrder()}});
     $("#mobileCart").onclick=()=>$("#cart").classList.toggle("open");
     $("#search").oninput=renderProducts;
-    $("#cardNumber").oninput=e=>e.target.value=e.target.value.replace(/\D/g,"").slice(0,16).replace(/(.{4})/g,"$1 ").trim();
-    loadMenu();renderCart();validateTable();setInterval(pollOrder,10000);
+    loadMenu();renderCart();validateTable();resumeRedirectedOrder();setInterval(pollOrder,10000);
   </script>
 </body>
 </html>

@@ -1,13 +1,79 @@
 # Kape ni Matawaran
 
-QR-based café ordering app with a customer ordering experience, staff dashboard, Node.js API and SQLite persistence.
+QR-based café ordering application with a responsive customer menu, staff console, transactional ordering, and Stripe Payment Element support.
 
-## Requirements
+## Runtime options
 
-- Node.js 22.5 or later (`node:sqlite` is used)
-- npm
+- **Vercel:** static customer/staff pages plus a shared Node.js serverless API in `api/index.mjs`, backed by Supabase Auth and Postgres.
+- **Local SQLite runner:** `server.js` remains available for offline/local development. Its SQLite data is separate from the Supabase database and is not suitable for Vercel persistence.
 
-## Run locally
+## Deploy to Vercel
+
+### 1. Prepare Supabase
+
+Use an active Supabase project. Apply the committed migration from the repository root:
+
+```powershell
+npm install
+npx supabase login
+npx supabase link --project-ref YOUR_PROJECT_REF
+npx supabase db push
+```
+
+The migration creates the schema, role records, RLS restrictions, and transactional order/payment functions. It does not insert café products or tables; add real menu inventory, active tables, and promotion data through staff workflows or the Supabase dashboard. Disable public signups in Supabase Auth. Create staff users through Auth, then assign a role in the SQL editor using the Auth user's UUID:
+
+```sql
+insert into public.staff_profiles (user_id, role_id, display_name)
+select 'AUTH_USER_UUID', id, 'Staff Name'
+from public.roles
+where name = 'admin';
+```
+
+Use `staff` or `kitchen` in place of `admin` for the other roles. Never grant a staff role from user-editable metadata.
+
+### 2. Configure Vercel
+
+Import `Midnight2003/kape-ni-matawaran` into Vercel with the repository root as the project root. Use the **Other** framework preset; no build command or output directory is required. Vercel serves the static HTML files and deploys `api/index.mjs` as a Node.js function. `vercel.json` forwards `/api/*` requests to that shared handler.
+
+Set these project environment variables for Preview and Production:
+
+| Variable | Required | Value |
+| --- | --- | --- |
+| `SUPABASE_URL` | Yes | Supabase project URL |
+| `SUPABASE_PUBLISHABLE_KEY` | Yes | Supabase publishable key (legacy `SUPABASE_ANON_KEY` is also accepted) |
+| `SUPABASE_SECRET_KEY` | Yes | Server-only Supabase secret key (legacy `SUPABASE_SERVICE_ROLE_KEY` is also accepted) |
+| `STRIPE_SECRET_KEY` | For card payments | Stripe test key for sandbox; live key only for production payments |
+| `STRIPE_PUBLISHABLE_KEY` | For card payments | Matching Stripe publishable key |
+| `STRIPE_WEBHOOK_SECRET` | For card payments | Signing secret for the deployed webhook endpoint |
+
+Never use a `NEXT_PUBLIC_*` variable for the Supabase secret key. Keep all secret values in Vercel's encrypted environment settings, not in source control or browser code. Redeploy after setting or changing environment variables.
+
+In Stripe, configure a webhook to send `payment_intent.succeeded` and `payment_intent.payment_failed` to `https://YOUR_DOMAIN/api/payments/webhook`. Card payments remain pending until the server verifies the signed webhook and confirms the amount and currency against the saved order.
+
+### 3. Smoke-test the deployment
+
+- Open `/api/health`; `ready` should be `true`.
+- Open `/` and confirm the menu loads from Supabase; the menu remains empty until real products are entered.
+- Check `/admin.html` staff sign-in with an Auth user that has a `staff_profiles` role.
+- Register/activate tables before printing QR codes. QR URLs include a unique token and reject inactive or invalid tables.
+- Test online payments using Stripe test credentials and a test webhook before enabling live keys.
+
+### Run the Vercel function locally
+
+Use the Vercel CLI and environment values for a configured Supabase project. Do not copy production secrets into a tracked file.
+
+```powershell
+npx vercel login
+npx vercel link
+npx vercel env pull .env.local
+npx vercel dev
+```
+
+For local development without Vercel credentials, use the separate SQLite runner below; its data and behavior are not connected to Supabase.
+
+## Run the SQLite version locally
+
+Requires Node.js 22.5 or later (`node:sqlite`) and npm.
 
 ```powershell
 npm install
@@ -16,20 +82,12 @@ $env:ADMIN_PASSWORD = "use-a-unique-password-with-at-least-12-characters"
 npm start
 ```
 
-Open `http://127.0.0.1:4173/` for the customer app and `/admin.html` for staff. On first startup, the server creates the SQLite database and seeds an initial menu. The first admin user is only created when both admin environment variables are set and the password is at least 12 characters. Keep the environment variables private.
+Open `http://127.0.0.1:4173/` for the customer app and `/admin.html` for staff. On first startup, the server creates a local SQLite database and seeds an initial menu. The first admin user is created only when both environment variables are set and the password is at least 12 characters. Keep credentials private.
 
-For table ordering, QR URLs use `/?table=05`; only registered active tables can submit dine-in orders. Takeout orders do not need a table.
+For local table ordering, QR URLs use `/?table=05`; only registered active tables can submit dine-in orders. Takeout orders do not need a table.
 
-## Payments
-
-Cash-at-counter is available without payment credentials. Online card payments require a Stripe test secret key and webhook signing secret. Configure `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` in the server environment and configure Stripe to send PaymentIntent events to `/api/payments/webhook`. The app intentionally does not report online payment as successful without provider verification.
-
-## Staff account
-
-Staff access is at `/admin.html`. An administrator must provision staff accounts through a secured deployment procedure; never publish credentials or commit `.env` files.
-
-## Project notes
+## Project documents
 
 - [PROJECT.md](PROJECT.md): product requirements and current scope
-- [ARCHITECTURE.md](ARCHITECTURE.md): runtime, database, security decisions
-- [TASKS.md](TASKS.md): remaining implementation work
+- [ARCHITECTURE.md](ARCHITECTURE.md): runtime, database, and security decisions
+- [TASKS.md](TASKS.md): implementation and deployment status

@@ -1,25 +1,20 @@
 # Architecture
 
-## Runtime
-- Node.js HTTP server with no framework rewrite
-- SQLite persistent database using the Node.js `node:sqlite` API
-- Static HTML/CSS/JavaScript customer and admin interfaces
-- REST JSON API
+## Production on Vercel
+- Static customer and staff HTML/CSS/JavaScript
+- Shared Node.js serverless handler at `api/index.mjs`; `/api/*` is rewritten to this handler
+- Supabase Postgres is the source of truth for menu, inventory, tables, promotions, orders, payments, and status history
+- Supabase Auth authenticates staff; `staff_profiles` and `roles` determine authorization
+- Stripe Payment Element creates PaymentIntents server-side; signed webhooks update payment records
 
-## Security
-- bcrypt password hashing
-- bearer session tokens
-- server-side role authorization
-- parameterized SQLite queries
-- input validation and stock checks
-- Stripe PaymentIntent and webhook verification
-- raw card data is never stored
+The serverless API uses a server-only Supabase secret key. `anon`/`authenticated` database access is revoked and RLS is enabled on public tables; browser requests go through the API. Order creation, stock decrement, promotion application, and status updates are database RPC transactions. Stripe webhook handling verifies the signature and checks the received currency and amount before marking an order paid.
 
-## Core entities
-Roles, users, sessions, categories, products, sizes, options, tables, promotions, orders, order items, payments and order status history.
+## Local runner
+`server.js` remains a separate Node.js HTTP server with SQLite (`node:sqlite`). It seeds demo data for local work and is not the Vercel production database. Do not copy its SQLite file into deployment or assume local data syncs with Supabase.
 
-## Stripe configuration
-Set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` in the server environment. The API exposes Stripe methods only when the key is configured. Card, GPay and Apple Pay must not be offered as completed payments without server-side configuration.
-
-## Admin bootstrap
-Set `ADMIN_EMAIL` and a unique `ADMIN_PASSWORD` (minimum 12 characters) before first startup to create the initial admin account. No default password is embedded in the repository. The local SQLite database is environment state and must not be published.
+## Security and operations
+- Keep Supabase secret/service-role and Stripe secret/webhook keys in server-side environment configuration only.
+- Do not enable public staff signup; create Auth users administratively and assign their `staff_profiles` role explicitly.
+- Store no raw card details; Stripe handles payment details.
+- Apply schema updates from `supabase/migrations/`; seed production menu/table data intentionally.
+- Configure Vercel variables and Stripe webhook as described in `README.md`.

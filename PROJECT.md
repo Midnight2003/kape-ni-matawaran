@@ -10,7 +10,7 @@ QR table validation, menu browsing, search/category filtering, product customiza
 Authentication with role-based access, staff/admin dashboard, product CRUD, table activation and QR generation, promotion CRUD and order status management.
 
 ## Completion status
-The normalized SQLite database, real responsive customer ordering interface, QR validation, persistent cart, checkout, order persistence, live tracking, staff authentication, dashboard and admin CRUD are implemented. The customer and staff workflows have browser/API smoke-tested. Live Stripe sandbox activation requires `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`.
+The local SQLite runner has a responsive customer ordering interface, QR validation, persistent cart, checkout, order persistence, tracking, staff authentication, dashboard and admin workflows. A separate Vercel/Supabase production path is being prepared; it requires an active Supabase project and Vercel environment configuration before it can be deployed or used with live data. Stripe sandbox activation requires Stripe test keys and a configured webhook.
 
 ## Repository publication
-The repository is intended to be public source code. Local SQLite data, uploads, environment files, and installed dependencies are excluded. Configure unique administrator credentials and provider secrets in the deployment environment.
+The repository is public source code. Local SQLite data, uploads, environment files, and installed dependencies are excluded. Configure staff accounts and provider secrets in the deployment environment.

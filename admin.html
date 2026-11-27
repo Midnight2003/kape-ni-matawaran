@@ -18,6 +18,7 @@
     <aside class="sidebar"><div class="brand">Kape ni Matawaran</div><div class="nav">
       <button class="active" data-view="dashboard">Dashboard</button><button data-view="orders">Orders</button>
       <button data-view="products">Products</button><button data-view="tables">Tables & QR</button><button data-view="promotions">Promotions</button>
+      <button id="logout">Sign out</button>
     </div></aside>
     <main>
       <div class="cards" id="cards"></div>
@@ -25,10 +26,23 @@
     </main>
   </div>
   <script>
-    const token=localStorage.getItem('kape-admin-token');
-    const api=(path,options={})=>fetch(path,{...options,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...options.headers}}).then(async r=>{const b=await r.json();if(!r.ok)throw new Error(b.error||'Request failed');return b});
-    document.querySelector('#login').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.currentTarget);try{const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:fd.get('email'),password:fd.get('password')})});const b=await r.json();if(!r.ok)throw new Error(b.error);localStorage.setItem('kape-admin-token',b.token);location.reload();}catch(err){alert(err.message)}};
-    if(token){document.body.classList.remove('logged-out');document.querySelector('#login').classList.add('hidden');document.querySelector('#app').classList.remove('hidden');loadDashboard();}
+    let token=localStorage.getItem('kape-admin-token'),refreshToken=localStorage.getItem('kape-admin-refresh-token');
+    const saveSession=b=>{token=b.token;refreshToken=b.refreshToken||null;localStorage.setItem('kape-admin-token',token);if(refreshToken)localStorage.setItem('kape-admin-refresh-token',refreshToken);else localStorage.removeItem('kape-admin-refresh-token')};
+    const clearSession=()=>{token=null;refreshToken=null;localStorage.removeItem('kape-admin-token');localStorage.removeItem('kape-admin-refresh-token');location.reload()};
+    const api=async(path,options={})=>{
+      const request=()=>fetch(path,{...options,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...options.headers}});
+      let r=await request();
+      if(r.status===401&&refreshToken){
+        const renewed=await fetch('/api/auth/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({refreshToken})});
+        const session=await renewed.json();
+        if(!renewed.ok){clearSession();throw new Error(session.error||'Please sign in again')}
+        saveSession(session);r=await request();
+      }
+      const b=await r.json();if(!r.ok)throw new Error(b.error||'Request failed');return b;
+    };
+    document.querySelector('#login').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.currentTarget);try{const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:fd.get('email'),password:fd.get('password')})});const b=await r.json();if(!r.ok)throw new Error(b.error);saveSession(b);location.reload();}catch(err){alert(err.message)}};
+    document.querySelector('#logout').onclick=clearSession;
+    if(token){document.body.classList.remove('logged-out');document.querySelector('#login').classList.add('hidden');document.querySelector('#app').classList.remove('hidden');loadDashboard().catch(e=>alert(e.message));}
     async function loadDashboard(){const d=await api('/api/admin/dashboard');document.querySelector('#cards').innerHTML=`<div class="card">Total orders<strong>${d.totalOrders}</strong></div><div class="card">Active orders<strong>${d.activeOrders}</strong></div><div class="card">Paid sales<strong>₱${Number(d.totalSales).toFixed(2)}</strong></div>`;}
     async function loadOrders(){const orders=await api('/api/orders');document.querySelector('#content').innerHTML=`<div class="orders"><h2>Incoming orders</h2>${orders.map(o=>`<div class="order"><div class="order-head"><strong>${o.id}</strong><span>${o.table_number?'Table '+o.table_number:'Takeout'} · ${o.payment_status}</span></div><p>${o.status} · ₱${Number(o.total).toFixed(2)}</p><select data-order="${o.id}">${['pending','accepted','preparing','ready','completed','rejected'].map(s=>`<option ${o.status===s?'selected':''}>${s}</option>`).join('')}</select></div>`).join('')}</div>`;document.querySelectorAll('[data-order]').forEach(s=>s.onchange=()=>api('/api/orders/'+s.dataset.order,{method:'PATCH',body:JSON.stringify({status:s.value})}).then(loadOrders).catch(e=>alert(e.message))); }
     async function loadProducts(){const ps=await api('/api/products');document.querySelector('#content').innerHTML=`<div class="toolbar"><button id="newProduct">Add product</button></div><table class="table"><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Available</th><th></th></tr></thead><tbody>${ps.map(p=>`<tr><td>${p.name}</td><td>${p.category}</td><td>₱${Number(p.price).toFixed(2)}</td><td>${p.stock}</td><td>${p.available?'Yes':'No'}</td><td><button data-delete="${p.id}">Delete</button></td></tr>`).join('')}</tbody></table>`;document.querySelector('#newProduct').onclick=async()=>{const name=prompt('Product name');if(!name)return;const category=prompt('Category (Coffee, Non-Coffee, Pastries, Meals)','Coffee');const price=Number(prompt('Price','100'));await api('/api/admin/products',{method:'POST',body:JSON.stringify({name,category,price,stock:20})}).catch(e=>alert(e.message));loadProducts();};document.querySelectorAll('[data-delete]').forEach(b=>b.onclick=()=>confirm('Delete this product?')&&api('/api/admin/products/'+b.dataset.delete,{method:'DELETE'}).then(loadProducts).catch(e=>alert(e.message))); }
