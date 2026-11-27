@@ -1,0 +1,23 @@
+# Implementation Tasks
+
+- [x] Inspect prototype and current Node/SQLite architecture
+- [x] Add normalized database schema and seed data
+- [x] Implement table validation and database-backed products/categories
+- [x] Implement transactional order creation and stock reservation
+- [x] Implement promo validation
+- [x] Implement authentication and role authorization
+- [x] Implement order status history and status updates
+- [x] Implement admin product, table and promotion APIs
+- [x] Implement admin and operations interface
+- [x] Implement QR code generation
+- [x] Add Stripe sandbox PaymentIntent and webhook foundation
+- [x] Test invalid-table order rejection
+- [x] Test promotional code validation
+- [x] Test authenticated order status update
+- [x] Replace wireframe customer page with a real responsive ordering interface
+- [x] Verify database-backed cart, checkout, confirmation and tracking workflows
+- [x] Verify staff authentication and dashboard
+- [ ] Complete Stripe hosted payment confirmation UI with configured sandbox credentials
+- [ ] Add product image upload storage
+- [ ] Add dedicated kitchen-only navigation view
+- [ ] Add automated API integration test suite

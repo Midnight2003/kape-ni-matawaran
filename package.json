@@ -1,0 +1,17 @@
+{
+  "name": "kape-ni-matawaran",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "qrcode": "^1.5.4",
+    "stripe": "^23.2.0"
+  }
+}

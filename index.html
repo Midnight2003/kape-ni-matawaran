@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kape ni Matawaran</title>
+  <style>
+    :root{--ink:#211913;--brown:#7a5537;--caramel:#c99156;--cream:#f5efe5;--paper:#fffdf9;--line:#e7dfd3;--muted:#82786f;--green:#4d6651}
+    *{box-sizing:border-box}body{margin:0;font-family:Inter,"Segoe UI",Arial,sans-serif;color:var(--ink);background:var(--cream)}button,input,textarea,select{font:inherit}button{cursor:pointer}
+    .shell{display:grid;grid-template-columns:210px minmax(0,1fr) 320px;min-height:100vh}
+    .sidebar{background:#2a211b;color:#fff;padding:26px 20px;display:flex;flex-direction:column}
+    .brand{display:flex;align-items:center;gap:11px;font-family:Georgia,serif;font-size:19px}.logo{width:43px;height:43px;border-radius:50%;display:grid;place-items:center;background:#e2b77f;color:#2a211b;font-size:23px}
+    .nav{display:grid;gap:7px;margin-top:38px}.nav button{border:0;border-radius:10px;padding:11px 12px;background:transparent;color:#cfc5bb;text-align:left;font-weight:700}.nav button.active{background:#fff;color:var(--ink)}
+    .table-card{margin-top:auto;padding:13px;border:1px solid #ffffff1c;border-radius:12px;background:#ffffff0b;font-size:13px}.table-card small{color:#c1b5aa}
+    .main{min-width:0;padding:24px 32px 40px}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:22px}.top h1{font-family:Georgia,serif;font-size:32px;margin:0}.top p{margin:5px 0 0;color:var(--muted);font-size:13px}
+    .search{width:260px;height:43px;border:1px solid var(--line);background:#fff;border-radius:11px;display:flex;align-items:center;padding:0 12px}.search input{border:0;outline:0;width:100%;background:transparent;margin-left:8px}
+    .hero{height:168px;border-radius:18px;padding:27px 30px;color:#fff;background:linear-gradient(90deg,#493528 0%,#493528d9 45%,transparent 100%),url("https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=1400&q=85") center 58%/cover;margin-bottom:22px}.hero small{color:#efd0a5;text-transform:uppercase;letter-spacing:1.8px;font-weight:800}.hero h2{font-family:Georgia,serif;font-size:29px;margin:8px 0 5px}.hero p{margin:0;font-size:12px;color:#eadfd4}.hero button{margin-top:14px;border:0;border-radius:8px;padding:8px 12px;background:#fff;color:var(--ink);font-size:11px;font-weight:800}
+    .filters{display:flex;gap:8px;overflow:auto;margin-bottom:17px}.filter{border:1px solid var(--line);background:#fff;border-radius:30px;padding:9px 14px;color:var(--muted);white-space:nowrap;font-weight:750;font-size:12px}.filter.active{background:var(--ink);border-color:var(--ink);color:#fff}
+    .section-title{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}.section-title h2{font-family:Georgia,serif;font-size:21px;margin:0}.section-title span{color:var(--muted);font-size:12px}
+    .grid{display:grid;grid-template-columns:repeat(3,minmax(150px,1fr));gap:15px}.card{background:#fff;border:1px solid var(--line);border-radius:15px;overflow:hidden;transition:.18s}.card:hover{transform:translateY(-2px);box-shadow:0 10px 25px #49352812}.product-image{height:125px;background-size:cover;background-position:center;position:relative}.badge{position:absolute;left:10px;top:10px;border-radius:20px;background:#fff;padding:5px 8px;font-size:9px;font-weight:850}.unavailable{filter:grayscale(.8);opacity:.65}.product-body{padding:12px}.product-body h3{font-size:14px;margin:0 0 4px}.product-body p{height:29px;margin:0;color:var(--muted);font-size:11px;line-height:1.35}.product-foot{display:flex;justify-content:space-between;align-items:center;margin-top:9px}.price{font-size:14px;font-weight:850}.add{width:34px;height:34px;border:0;border-radius:50%;background:var(--ink);color:#fff;font-size:20px}.add:disabled{background:#aaa;cursor:not-allowed}
+    .cart{height:100vh;position:sticky;top:0;border-left:1px solid var(--line);background:var(--paper);padding:22px 18px;display:flex;flex-direction:column}.cart-head{display:flex;justify-content:space-between;align-items:center}.cart-head h2{font-family:Georgia,serif;margin:0;font-size:21px}.cart-count{border-radius:20px;background:var(--ink);color:#fff;padding:5px 9px;font-size:10px}
+    .order-type{display:grid;grid-template-columns:1fr 1fr;background:#f1ece3;border-radius:10px;padding:4px;margin:16px 0}.order-type button{border:0;border-radius:8px;background:transparent;padding:8px;color:var(--muted);font-size:11px;font-weight:800}.order-type button.active{background:#fff;color:var(--ink);box-shadow:0 2px 8px #0000000c}
+    .cart-items{flex:1;overflow:auto}.empty{height:180px;display:grid;place-items:center;text-align:center;color:var(--muted);font-size:12px}.cart-item{display:grid;grid-template-columns:52px 1fr auto;gap:9px;border-bottom:1px solid var(--line);padding:10px 0}.thumb{width:52px;height:52px;border-radius:9px;background-size:cover;background-position:center}.cart-name{font-size:12px;font-weight:850}.cart-options{font-size:9px;color:var(--muted);margin-top:3px}.qty{display:flex;align-items:center;gap:7px;margin-top:6px}.qty button{width:20px;height:20px;border:1px solid var(--line);border-radius:50%;background:#fff;padding:0}.qty span{font-size:10px}.line-price{font-size:11px;font-weight:850}
+    .promo{display:flex;gap:7px;margin:10px 0}.promo input{min-width:0;flex:1;border:1px solid var(--line);border-radius:8px;padding:9px;font-size:11px}.promo button{border:0;border-radius:8px;background:#ece4d7;padding:9px;font-size:10px;font-weight:800}.summary{border-top:1px solid var(--line);padding-top:8px;font-size:12px}.summary-row{display:flex;justify-content:space-between;margin:7px 0;color:var(--muted)}.summary-row.total{border-top:1px dashed var(--line);padding-top:10px;color:var(--ink);font-size:16px;font-weight:900}.checkout{height:46px;border:0;border-radius:10px;background:var(--ink);color:#fff;font-weight:850;margin-top:8px}.checkout:disabled{opacity:.45}
+    .overlay{position:fixed;inset:0;z-index:30;display:none;place-items:center;padding:20px;background:#241b1559;backdrop-filter:blur(4px)}.overlay.open{display:grid}.modal{width:min(860px,94vw);max-height:92vh;border-radius:20px;background:var(--paper);overflow:hidden;display:grid;grid-template-columns:44% 56%;box-shadow:0 24px 80px #0003}.modal-image{min-height:510px;background-size:cover;background-position:center}.modal-content{padding:26px 28px;overflow:auto}.close{float:right;width:34px;height:34px;border:1px solid var(--line);border-radius:50%;background:#fff}.modal h2{font-family:Georgia,serif;font-size:28px;margin:0}.desc{color:var(--muted);font-size:12px;line-height:1.5;margin:8px 0 17px}.option{margin:13px 0}.option-title{font-size:10px;text-transform:uppercase;letter-spacing:.7px;font-weight:850;margin-bottom:7px}.pills{display:flex;gap:7px;flex-wrap:wrap}.pill{border:1px solid var(--line);border-radius:9px;background:#fff;padding:8px 10px;color:var(--muted);font-size:11px}.pill.active{background:var(--ink);border-color:var(--ink);color:#fff}.quantity{display:flex;border:1px solid var(--line);border-radius:9px;width:max-content}.quantity button{width:36px;height:36px;border:0;background:#fff}.quantity span{width:38px;text-align:center;line-height:36px;font-size:12px}.modal-foot{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding-top:15px;margin-top:16px}.modal-foot button{border:0;border-radius:10px;background:var(--ink);color:#fff;padding:12px 16px;font-weight:850}
+    .checkout-modal{display:block;width:min(520px,94vw);padding:26px;overflow:auto}.checkout-modal h2{margin:0 40px 17px 0}.field{margin:12px 0}.field label{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.7px;font-weight:850;margin:0 0 6px}.field input,.field textarea{width:100%;border:1px solid var(--line);border-radius:8px;padding:11px;outline:0}.payments{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.pay{border:1px solid var(--line);border-radius:9px;background:#fff;padding:11px 7px;font-size:11px;font-weight:800}.pay.active{border:2px solid var(--ink)}.error{color:#9b3e35;font-size:11px;min-height:16px}.success{text-align:center}.success-icon{width:72px;height:72px;border-radius:50%;display:grid;place-items:center;margin:12px auto;background:var(--green);color:#fff;font-size:38px}.success p{color:var(--muted);font-size:12px}.status-card{background:#f4eee4;border-radius:12px;padding:12px;text-align:left}.status-row{display:flex;gap:9px;align-items:center;margin:9px 0;font-size:12px}.dot{width:9px;height:9px;border-radius:50%;background:#d2c7b6}.dot.done{background:var(--green)}.dot.current{background:var(--caramel);box-shadow:0 0 0 5px #c9915622}
+    .mobile-cart{display:none}.toast{position:fixed;z-index:50;left:50%;bottom:20px;transform:translate(-50%,30px);border-radius:10px;background:var(--ink);color:#fff;padding:11px 16px;font-size:12px;opacity:0;transition:.25s}.toast.show{opacity:1;transform:translate(-50%,0)}
+    @media(max-width:1050px){.shell{grid-template-columns:170px 1fr 290px}.main{padding:22px}.grid{grid-template-columns:repeat(2,minmax(150px,1fr))}}
+    @media(max-width:780px){.shell{display:block}.sidebar{display:none}.main{padding:16px 14px 90px}.top h1{font-size:25px}.search{width:43px;justify-content:center}.search input{display:none}.hero{height:150px;padding:22px}.hero h2{font-size:23px}.grid{grid-template-columns:repeat(2,1fr);gap:9px}.product-image{height:105px}.cart{position:fixed;z-index:20;right:0;top:0;width:min(355px,92vw);transform:translateX(100%);transition:.25s;box-shadow:-20px 0 50px #0002}.cart.open{transform:none}.mobile-cart{display:flex;position:fixed;z-index:15;left:12px;right:12px;bottom:12px;height:58px;border:0;border-radius:13px;background:var(--ink);color:#fff;align-items:center;justify-content:space-between;padding:0 15px;font-weight:850}.modal{grid-template-columns:1fr;width:min(520px,94vw)}.modal-image{min-height:220px}.modal-content{max-height:65vh}.payments{grid-template-columns:1fr}.checkout-modal{max-height:92vh}}
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><div class="logo">☕</div><div>Kape ni<br>Matawaran</div></div>
+      <nav class="nav"><button class="active" data-view="menu">⌂ &nbsp; Menu</button><button data-view="orders">▦ &nbsp; My Orders</button><a href="/admin.html" style="color:inherit;text-decoration:none"><button type="button">⚙ &nbsp; Staff Portal</button></a></nav>
+      <div class="table-card"><small id="tableLabel">Ordering mode</small><div id="tableValue" style="font-weight:850;margin-top:5px">Select table or takeout</div></div>
+    </aside>
+    <main class="main">
+      <header class="top"><div><h1 id="pageTitle">Good morning!</h1><p id="pageSubtitle">Fresh coffee, made just for you.</p></div><label class="search"><span>⌕</span><input id="search" type="search" placeholder="Search menu"></label></header>
+      <section id="menuView">
+        <div class="hero"><small>Barista's pick</small><h2>Freshly brewed, all day.</h2><p>Seasonal drinks and oven-fresh pastries.</p><button id="promoHero">Apply welcome offer</button></div>
+        <div class="filters" id="filters"></div>
+        <div class="section-title"><h2>Popular today</h2><span id="itemCount"></span></div>
+        <div class="grid" id="productGrid"></div>
+      </section>
+      <section id="ordersView" class="hidden" style="display:none"></section>
+    </main>
+    <aside class="cart" id="cart">
+      <div class="cart-head"><h2>Your order</h2><span class="cart-count" id="cartCount">0 items</span></div>
+      <div class="order-type"><button class="active" data-order-type="dine-in">Dine In</button><button data-order-type="takeout">Take Out</button></div>
+      <div class="cart-items" id="cartItems"></div>
+      <div class="promo"><input id="promoCode" placeholder="Promo code"><button id="applyPromo">Apply</button></div>
+      <div class="summary"><div class="summary-row"><span>Subtotal</span><span id="subtotal">₱0.00</span></div><div class="summary-row"><span>Discount</span><span id="discount">-₱0.00</span></div><div class="summary-row total"><span>Total</span><span id="total">₱0.00</span></div></div>
+      <button class="checkout" id="checkout" disabled>Continue to checkout</button>
+    </aside>
+  </div>
+  <button class="mobile-cart" id="mobileCart"><span id="mobileCount">0 items</span><span id="mobileTotal">₱0.00 · View order</span></button>
+
+  <div class="overlay" id="productModal">
+    <div class="modal"><div class="modal-image" id="modalImage"></div><div class="modal-content"><button class="close" id="closeProduct">×</button><h2 id="modalName"></h2><p class="desc" id="modalDescription"></p><div class="option" id="sizeOption"></div><div class="option" id="temperatureOption"></div><div class="option" id="addonOption"></div><div class="option"><div class="option-title">Special instructions</div><textarea id="instructions" style="width:100%;min-height:55px;border:1px solid var(--line);border-radius:8px;padding:9px" maxlength="500"></textarea></div><div class="option"><div class="option-title">Quantity</div><div class="quantity"><button id="qtyMinus">−</button><span id="qty">1</span><button id="qtyPlus">+</button></div></div><div class="modal-foot"><div><small>Item total</small><div class="price" id="itemTotal">₱0.00</div></div><button id="addToCart">Add to order</button></div></div></div>
+  </div>
+
+  <div class="overlay" id="checkoutModal">
+    <div class="modal checkout-modal"><button class="close" id="closeCheckout">×</button><h2>Checkout</h2><div id="checkoutSummary"></div><div class="field"><label>Order notes</label><textarea id="orderNotes" rows="2" placeholder="Optional instructions"></textarea></div><div class="field"><label>Payment method</label><div class="payments" id="payments"></div></div><div id="cardFields" style="display:none"><div class="field"><label>Cardholder name</label><input id="cardName" autocomplete="cc-name"></div><div class="field"><label>Card number</label><input id="cardNumber" inputmode="numeric" autocomplete="cc-number" maxlength="19"></div></div><div class="error" id="checkoutError"></div><div class="modal-foot"><div><small>Total due</small><div class="price" id="checkoutTotal">₱0.00</div></div><button id="placeOrder">Place order</button></div></div>
+  </div>
+
+  <div class="overlay" id="confirmationModal">
+    <div class="modal checkout-modal success"><div class="success-icon">✓</div><h2>Order confirmed</h2><p id="confirmationText"></p><div class="status-card" id="confirmationStatus"></div><button class="checkout" id="trackOrder">Track order</button></div>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+    const pesos=n=>"₱"+Number(n||0).toFixed(2);
+    const fallbackImages={
+      coffee:"https://images.unsplash.com/photo-1572442388796-11668a67e53d?auto=format&fit=crop&w=700&q=85",
+      pastry:"https://images.unsplash.com/photo-1555507036-ab1f4038808a?auto=format&fit=crop&w=700&q=85",
+      meal:"https://images.unsplash.com/photo-1528736235302-52922df5c122?auto=format&fit=crop&w=700&q=85",
+      general:"https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=700&q=85"
+    };
+    let products=[],categories=[],cart=[],discount=0,promoCode=null,orderType="dine-in",activeProduct=null,sizeId=null,temp="Hot",qty=1,activeAddOns=new Set(),activeOrder=null,paymentMethod="cash";
+    try{cart=JSON.parse(localStorage.getItem("kape-cart")||"[]")}catch{}
+
+    async function api(path,options={}){
+      const r=await fetch(path,{...options,headers:{...options.headers,"Content-Type":"application/json"}});
+      const body=await r.json().catch(()=>({}));
+      if(!r.ok)throw new Error(body.error||"Request failed");
+      return body;
+    }
+    function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");setTimeout(()=>el.classList.remove("show"),2200)}
+    function saveCart(){localStorage.setItem("kape-cart",JSON.stringify(cart))}
+    function subtotal(){return cart.reduce((sum,i)=>sum+Number(i.unitPrice)*i.quantity,0)}
+    function total(){return Math.max(0,subtotal()-discount)}
+    function cartCount(){return cart.reduce((sum,i)=>sum+i.quantity,0)}
+
+    async function loadMenu(){
+      try{
+        [categories,products]=await Promise.all([api("/api/categories"),api("/api/products")]);
+        renderFilters();renderProducts();
+      }catch(error){$("#productGrid").innerHTML=`<p style="color:#9b3e35">${error.message}</p>`}
+    }
+    function renderFilters(){
+      $("#filters").innerHTML=['All',...categories.map(c=>c.name)].map((name,i)=>`<button class="filter ${i===0?'active':''}" data-category="${name}">${name}</button>`).join("");
+      $$(".filter").forEach(b=>b.onclick=()=>{$$(".filter").forEach(x=>x.classList.remove("active"));b.classList.add("active");renderProducts()});
+    }
+    function renderProducts(){
+      const active=$(".filter.active")?.dataset.category||"All",query=$("#search").value.trim().toLowerCase();
+      const filtered=products.filter(p=>(active==="All"||p.category===active)&&(!query||p.name.toLowerCase().includes(query)||p.description.toLower?.()?.includes?.(query)));
+      $("#itemCount").textContent=`${filtered.length} items`;
+      $("#productGrid").innerHTML=filtered.map(p=>{
+        const image=p.image_url||fallbackImages[p.category?.toLowerCase()?.includes("pastr")?"pastry":p.category?.toLowerCase()?.includes("meal")?"meal":p.category?.toLowerCase()?.includes("coffee")?"coffee":"general"];
+        return `<article class="card ${p.available?"":"unavailable"}" data-id="${p.id}"><div class="product-image" style="background-image:url('${image}')"><span class="badge">${p.featured?"Popular":p.available?"Available":"Unavailable"}</span></div><div class="product-body"><h3>${escapeHtml(p.name)}</h3><p>${escapeHtml(p.description||"")}</p><div class="product-foot"><span class="price">${pesos(p.price)}</span><button class="add" ${p.available&&p.stock>0?"":"disabled"} aria-label="Add ${escapeHtml(p.name)}">+</button></div></div></article>`;
+      }).join("");
+      $$(".card").forEach(card=>card.onclick=e=>{const p=products.find(x=>x.id===Number(card.dataset.id));if(p?.available&&p.stock>0)openProduct(p)});
+      $$(".add").forEach(b=>{
+        b.onclick=e=>{
+          e.stopPropagation();
+          const card=b.closest(".card");
+          const p=products.find(x=>x.id===Number(card.dataset.id));
+          if(p?.available&&p.stock>0)openProduct(p);
+        };
+      });
+    }
+    function escapeHtml(v){return String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+
+    function openProduct(p){
+      activeProduct=p;sizeId=p.sizes?.[0]?.id||null;temp="Hot";qty=1;activeAddOns.clear();
+      $("#modalImage").style.backgroundImage=`url('${p.image_url||fallbackImages.general}')`;
+      $("#modalName").textContent=p.name;$("#modalDescription").textContent=p.description||"";
+      $("#sizeOption").innerHTML=p.sizes?.length?`<div class="option-title">Size</div><div class="pills">${p.sizes.map((s,i)=>`<button class="pill ${i===0?'active':''}" data-size="${s.id}" data-adjust="${s.price_adjustment}">${escapeHtml(s.name)}</button>`).join("")}</div>`:"";
+      $("#temperatureOption").innerHTML=`<div class="option-title">Temperature</div><div class="pills">${["Hot","Iced"].map((t,i)=>`<button class="pill ${i===0?'active':''}" data-temp="${t}">${t}</button>`).join("")}</div>`;
+      $("#addonOption").innerHTML=p.options?.length?`<div class="option-title">Extras</div><div class="pills">${p.options.map(o=>`<button class="pill" data-addon="${o.id}" data-addon-price="${o.price}">${escapeHtml(o.name)} ${o.price?"+"+pesos(o.price):""}</button>`).join("")}</div>`:"";
+      $("#instructions").value="";$("#qty").textContent="1";updateItemTotal();$("#productModal").classList.add("open");
+    }
+    function selectedSizeAdjust(){const s=activeProduct?.sizes?.find(x=>x.id===sizeId);return s?Number(s.price_adjustment):0}
+    function updateItemTotal(){
+      let unit=Number(activeProduct?.price||0)+selectedSizeAdjust();
+      $$("#addonOption [data-addon]").forEach(b=>{if(activeAddOns.has(Number(b.dataset.addon)))unit+=Number(b.dataset.addonPrice)});
+      $("#itemTotal").textContent=pesos(unit*qty);$("#qty").textContent=qty;
+    }
+    $("#closeProduct").onclick=()=>$("#productModal").classList.remove("open");
+    $("#productModal").onclick=e=>{if(e.target===e.currentTarget)e.currentTarget.classList.remove("open")};
+    $("#sizeOption").onclick=e=>{const b=e.target.closest("[data-size]");if(!b)return;sizeId=Number(b.dataset.size);$$("#sizeOption .pill").forEach(x=>x.classList.remove("active"));b.classList.add("active");updateItemTotal()};
+    $("#temperatureOption").onclick=e=>{const b=e.target.closest("[data-temp]");if(!b)return;temp=b.dataset.temp;$$("#temperatureOption .pill").forEach(x=>x.classList.remove("active"));b.classList.add("active")};
+    $("#addonOption").onclick=e=>{const b=e.target.closest("[data-addon]");if(!b)return;const id=Number(b.dataset.addon);activeAddOns.has(id)?activeAddOns.delete(id):activeAddOns.add(id);b.classList.toggle("active");updateItemTotal()};
+    $("#qtyMinus").onclick=()=>{qty=Math.max(1,qty-1);updateItemTotal()};
+    $("#qtyPlus").onclick=()=>{qty++;updateItemTotal()};
+    $("#addToCart").onclick=()=>{
+      const unit=Number(activeProduct.price)+selectedSizeAdjust()+[...activeAddOns].reduce((sum,id)=>sum+Number(activeProduct.options?.find(o=>o.id===id)?.price||0),0);
+      const key=[activeProduct.id,sizeId,temp,[...activeAddOns].sort().join("-"),$("#instructions").value].join("|");
+      const found=cart.find(i=>i.key===key);
+      if(found)found.quantity+=qty;else cart.push({key,productId:activeProduct.id,name:activeProduct.name,quantity:qty,unitPrice:unit,sizeId,temp,addOnIds:[...activeAddOns],specialInstructions:$("#instructions").value,image:activeProduct.image_url||fallbackImages.general});
+      saveCart();renderCart();$("#productModal").classList.remove("open");toast("Added to your order");
+    };
+
+    function renderCart(){
+      const count=cartCount();
+      $("#cartCount").textContent=`${count} item${count===1?"":"s"}`;$("#mobileCount").textContent=`${count} item${count===1?"":"s"}`;$("#mobileTotal").textContent=`${pesos(total())} · View order`;
+      $("#subtotal").textContent=pesos(subtotal());$("#discount").textContent="-"+pesos(discount);$("#total").textContent=pesos(total());$("#checkoutTotal").textContent=pesos(total());
+      $("#checkout").disabled=!cart.length;
+      $("#cartItems").innerHTML=cart.length?cart.map((item,index)=>`<div class="cart-item"><div class="thumb" style="background-image:url('${item.image}')"></div><div><div class="cart-name">${escapeHtml(item.name)}</div><div class="cart-options">${escapeHtml(item.temp)} · ${item.quantity}</div><div class="qty"><button data-minus="${index}">−</button><span>${item.quantity}</span><button data-plus="${index}">+</button></div></div><div class="line-price">${pesos(item.unitPrice*item.quantity)}</div></div>`).join(""):`<div class="empty">Your order is empty<br><span>Choose something delicious</span></div>`;
+      saveCart();
+    }
+    $("#cartItems").onclick=e=>{
+      const minus=e.target.closest("[data-minus]"),plus=e.target.closest("[data-plus]");
+      if(minus){const i=Number(minus.dataset.minus);cart[i].quantity--;if(cart[i].quantity<=0)cart.splice(i,1)}
+      if(plus)cart[Number(plus.dataset.plus)].quantity++;
+      renderCart();
+    };
+    $$(".order-type button").forEach(b=>b.onclick=()=>{$$(".order-type button").forEach(x=>x.classList.remove("active"));b.classList.add("active");orderType=b.dataset.orderType;const v=$("#tableValue");if(orderType==="takeout"){v.textContent="Takeout · counter pickup"}else if(new URLSearchParams(location.search).get("table")){v.textContent="Table "+new URLSearchParams(location.search).get("table")}else v.textContent="Table 05 · dine in"});
+    $("#applyPromo").onclick=async()=>{
+      try{const result=await api("/api/promotions/validate?code="+encodeURIComponent($("#promoCode").value.trim())+"&subtotal="+subtotal());promoCode=$("#promoCode").value.trim().toUpperCase();discount=Number(result.discount);$("#applyPromo").textContent="Applied";renderCart()}catch(error){promoCode=null;discount=0;$("#applyPromo").textContent="Invalid";toast(error.message);renderCart()}
+    };
+    $("#promoHero").onclick=()=>{$("#promoCode").value="WELCOME10";$("#applyPromo").click();window.scrollTo({top:document.querySelector(".hero").offsetTop,behavior:"smooth"})};
+
+    async function validateTable(){
+      const number=new URLSearchParams(location.search).get("table");
+      if(!number){$("#tableValue").textContent="Table 05 · dine in";return}
+      try{const r=await api("/api/tables/validate?number="+encodeURIComponent(number));if(r.valid){$("#tableLabel").textContent="Validated table";$("#tableValue").textContent="Table "+r.table.table_number+" · dine in";orderType="dine-in"}else throw new Error("Table is inactive")}catch(error){$("#tableLabel").textContent="Table unavailable";$("#tableValue").textContent=error.message;$("#checkout").disabled=true;toast(error.message)}
+    }
+    $("#checkout").onclick=async()=>{
+      $("#checkoutModal").classList.add("open");
+      $("#checkoutSummary").innerHTML=cart.map(i=>`<div style="display:flex;justify-content:space-between;font-size:12px;margin:7px 0"><span>${i.quantity}× ${escapeHtml(i.name)}</span><strong>${pesos(i.unitPrice*i.quantity)}</strong></div>`).join("");
+      try{const methods=await api("/api/payment-methods");$("#payments").innerHTML=(methods.card?`<button class="pay active" data-payment="card">Credit / Debit Card</button>`:"")+`<button class="pay ${methods.card?"":"active"}" data-payment="cash">Pay at counter</button>`;paymentMethod=methods.card?"card":"cash"}catch{$("#payments").innerHTML=`<button class="pay active" data-payment="cash">Pay at counter</button>`}
+      $$(".pay").forEach(b=>b.onclick=()=>{$$(".pay").forEach(x=>x.classList.remove("active"));b.classList.add("active");paymentMethod=b.dataset.payment;$("#cardFields").style.display=paymentMethod==="card"?"block":"none"});
+    };
+    $("#closeCheckout").onclick=()=>$("#checkoutModal").classList.remove("open");
+    $("#placeOrder").onclick=async()=>{
+      $("#checkoutError").textContent="";
+      if(!cart.length){$("#checkoutError").textContent="Your order is empty";return}
+      if(paymentMethod==="card"){if($("#cardName").value.trim().length<2||$("#cardNumber").value.replace(/\D/g,"").length<16){$("#checkoutError").textContent="Enter a valid cardholder name and card number";return}}
+      $("#placeOrder").disabled=true;$("#placeOrder").textContent="Placing order...";
+      try{
+        const tableNumber=new URLSearchParams(location.search).get("table");
+        const order=await api("/api/orders",{method:"POST",body:JSON.stringify({tableNumber,orderType,serviceType:orderType==="dine-in"?"Serve to Table":"Counter pickup",paymentMethod,promoCode,notes:$("#orderNotes").value,items:cart.map(i=>({productId:i.productId,quantity:i.quantity,sizeId:i.sizeId,addOnIds:i.addOnIds,temperature:i.temp,specialInstructions:i.specialInstructions}))})});
+        activeOrder=order;
+        if(paymentMethod==="card"){
+          try{
+            const intent=await api("/api/payments/create",{method:"POST",body:JSON.stringify({orderId:order.id})});
+            if(!intent.clientSecret)throw new Error("Online payment setup is unavailable");
+          }catch(error){throw new Error(error.message)}
+        }
+        localStorage.removeItem("kape-cart");cart=[];discount=0;promoCode=null;renderCart();
+        $("#checkoutModal").classList.remove("open");
+        $("#confirmationText").innerHTML=`Order <strong>${order.id}</strong> · ${pesos(order.total)}<br>Estimated preparation time: ${order.estimated_minutes} minutes`;
+        renderConfirmationStatus(order.status);$("#confirmationModal").classList.add("open");
+      }catch(error){$("#checkoutError").textContent=error.message}finally{$("#placeOrder").disabled=false;$("#placeOrder").textContent="Place order"}
+    };
+    function renderConfirmationStatus(status){
+      const steps=["pending","accepted","preparing","ready","completed"],labels=["Order received","Accepted","Being prepared","Ready","Completed"];
+      const index=steps.indexOf(status);
+      $("#confirmationStatus").innerHTML=labels.map((label,i)=>`<div class="status-row"><div class="dot ${i<index?"done":i===index?"current":""}"></div><strong>${label}</strong></div>`).join("");
+    }
+    async function pollOrder(){
+      if(!activeOrder)return;
+      try{
+        activeOrder=await api("/api/orders/"+encodeURIComponent(activeOrder.id));
+        renderConfirmationStatus(activeOrder.status);
+        if($("#ordersView").style.display==="block")await loadTrackedOrder();
+      }catch{}
+    }
+    $("#trackOrder").onclick=async()=>{$("#confirmationModal").classList.remove("open");$("#menuView").style.display="none";$("#ordersView").style.display="block";$("#pageTitle").textContent="My order";$("#pageSubtitle").textContent=activeOrder?.id||"";await loadTrackedOrder()};
+    async function loadTrackedOrder(){
+      if(!activeOrder)return;
+      const order=await api("/api/orders/"+encodeURIComponent(activeOrder.id));activeOrder=order;
+      $("#ordersView").innerHTML=`<div style="background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px"><div style="display:flex;justify-content:space-between"><h2 style="font-family:Georgia;margin:0">Order ${order.id}</h2><strong>${pesos(order.total)}</strong></div><p style="color:var(--muted);font-size:12px">${order.table_number?"Table "+order.table_number:"Takeout"} · ${order.status}</p><div class="status-card">${renderStatusRows(order.status)}</div><h3 style="font-size:13px;margin-top:18px">Items</h3>${order.items.map(i=>`<div style="display:flex;justify-content:space-between;border-top:1px solid var(--line);padding:10px 0;font-size:12px"><span>${i.quantity}× ${escapeHtml(i.name)}</span><strong>${pesos(i.unit_price*i.quantity)}</strong></div>`).join("")}</div>`;
+    }
+    function renderStatusRows(status){
+      const steps=["pending","accepted","preparing","ready","completed"],labels=["Order received","Accepted","Being prepared","Ready","Completed"],index=steps.indexOf(status);
+      return labels.map((label,i)=>`<div class="status-row"><div class="dot ${i<index?"done":i===index?"current":""}"></div><strong>${label}</strong></div>`).join("");
+    }
+    $$(".nav button[data-view]").forEach(b=>b.onclick=()=>{$$(".nav button[data-view]").forEach(x=>x.classList.remove("active"));b.classList.add("active");if(b.dataset.view==="menu"){$("#menuView").style.display="block";$("#ordersView").style.display="none";$("#pageTitle").textContent="Good morning!";$("#pageSubtitle").textContent="Fresh coffee, made just for you."}else{$("#menuView").style.display="none";$("#ordersView").style.display="block";$("#pageTitle").textContent="My orders";$("#pageSubtitle").textContent="Track your active order";loadTrackedOrder()}});
+    $("#mobileCart").onclick=()=>$("#cart").classList.toggle("open");
+    $("#search").oninput=renderProducts;
+    $("#cardNumber").oninput=e=>e.target.value=e.target.value.replace(/\D/g,"").slice(0,16).replace(/(.{4})/g,"$1 ").trim();
+    loadMenu();renderCart();validateTable();setInterval(pollOrder,10000);
+  </script>
+</body>
+</html>
