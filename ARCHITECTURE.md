@@ -12,7 +12,7 @@ The serverless API uses a server-only Supabase secret key. `anon`/`authenticated
 The dedicated production project is in Singapore (`ap-southeast-1`), with both checked-in migrations applied. Security advisors report the expected informational `RLS enabled, no policy` finding; this is paired with zero table grants for `anon` and `authenticated`. The empty newly created tables also produce informational unused-index findings, but no unindexed foreign keys remain.
 
 ## Local runner
-`server.js` remains a separate Node.js HTTP server with SQLite (`node:sqlite`). It seeds demo data for local work and is not the Vercel production database. Do not copy its SQLite file into deployment or assume local data syncs with Supabase.
+`local-server.cjs` remains a separate Node.js HTTP server with SQLite (`node:sqlite`). It seeds demo data for local work and is not the Vercel production database. Do not copy its SQLite file into deployment or assume local data syncs with Supabase.
 
 ## Security and operations
 - Keep Supabase secret/service-role and Stripe secret/webhook keys in server-side environment configuration only.

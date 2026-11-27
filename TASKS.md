@@ -27,7 +27,8 @@
 - [x] Create dedicated Supabase project and apply/verify production schema migrations
 - [x] Link Vercel project to GitHub repository
 - [x] Configure public Supabase URL and publishable key for Production and Development
+- [x] Verify Vercel static serving and `/api/*` rewrite locally
 - [ ] Add server-only Supabase and Stripe secrets; configure Preview environment if needed
-- [ ] Deploy and smoke-test Vercel rewrite/function routing
+- [ ] Deploy and verify live health, customer, staff and payment routes
 - [ ] Disable public Auth signups; provision the initial staff account and real menu/table/promotion data
 - [ ] Run production-like customer, staff and Stripe sandbox tests

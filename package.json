@@ -6,8 +6,8 @@
     "node": ">=22.5.0"
   },
   "scripts": {
-    "start": "node server.js",
-    "dev": "node server.js"
+    "start": "node local-server.cjs",
+    "dev": "node local-server.cjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",

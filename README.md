@@ -5,7 +5,7 @@ QR-based café ordering application with a responsive customer menu, staff conso
 ## Runtime options
 
 - **Vercel:** static customer/staff pages plus a shared Node.js serverless API in `api/index.mjs`, backed by Supabase Auth and Postgres.
-- **Local SQLite runner:** `server.js` remains available for offline/local development. Its SQLite data is separate from the Supabase database and is not suitable for Vercel persistence.
+- **Local SQLite runner:** `local-server.cjs` remains available for offline/local development. Its SQLite data is separate from the Supabase database and is not suitable for Vercel persistence.
 
 ## Deploy to Vercel
 
@@ -39,7 +39,7 @@ Use `staff` or `kitchen` in place of `admin` for the other roles. Never grant a 
 
 ### 2. Configure Vercel
 
-The Vercel project `kape-ni-matawaran` is linked to `Midnight2003/kape-ni-matawaran` at the repository root. Vercel detected the Node runtime; no build command or output directory is required. It serves the static HTML files and deploys `api/index.mjs` as a Node.js function. `vercel.json` forwards `/api/*` requests to that shared handler. No deployment has been made yet.
+The Vercel project `kape-ni-matawaran` is linked to `Midnight2003/kape-ni-matawaran` at the repository root. `vercel.json` selects the **Other** framework preset so the local SQLite server is not treated as a production entrypoint; no build command or output directory is required. Vercel serves the static HTML files and deploys `api/index.mjs` as a Node.js function. `/api/*` requests are forwarded to that shared handler. Local Vercel tests pass for static serving and the rewrite; no live deployment has been made yet.
 
 Set these project environment variables for Preview and Production:
 
