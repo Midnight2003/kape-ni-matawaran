@@ -42,6 +42,28 @@ async function getOrder(service, id) {
   return { ...order, table_number: order.tables?.table_number || null, items, history };
 }
 
+async function cancelStripePayment(service, order) {
+  const { data: payment, error } = await service.from("payments")
+    .select("provider_reference").eq("order_id", order.id).eq("provider", "stripe")
+    .not("provider_reference", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  assertNoError(error);
+  if (!payment?.provider_reference) return;
+  if (!process.env.STRIPE_SECRET_KEY) {
+    throw Object.assign(new Error("Online payment cancellation is unavailable"), { status: 503 });
+  }
+  const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+  try {
+    const intent = await stripe.paymentIntents.retrieve(payment.provider_reference);
+    if (intent.status === "succeeded" || intent.status === "processing") {
+      throw Object.assign(new Error("Payment is still processing and cannot be cancelled yet"), { status: 409 });
+    }
+    if (intent.status !== "canceled") await stripe.paymentIntents.cancel(payment.provider_reference);
+  } catch (error) {
+    if (error.status) throw error;
+    throw Object.assign(new Error("The online payment could not be cancelled; please retry"), { status: 409 });
+  }
+}
+
 async function requireStaff(request, allowedRoles) {
   const authorization = request.headers.get("authorization") || "";
   const token = authorization.replace(/^Bearer\s+/i, "");
@@ -169,12 +191,56 @@ async function handle(request) {
   }
 
   const orderMatch = route.match(/^orders\/([0-9a-f-]{36})$/i);
+  const cancelOrderMatch = route.match(/^orders\/([0-9a-f-]{36})\/cancel$/i);
+  if (cancelOrderMatch && method === "POST") {
+    const order = await getOrder(service, cancelOrderMatch[1]);
+    if (!order) return json({ error: "Order not found" }, 404);
+    if (order.status !== "pending") return json({ error: "Only pending orders can be cancelled" }, 409);
+    if (order.payment_status === "paid") return json({ error: "A paid order cannot be cancelled" }, 409);
+    await cancelStripePayment(service, order);
+    const { error } = await service.rpc("cancel_unpaid_order", { p_order_id: order.id });
+    assertNoError(error);
+    return json(await getOrder(service, order.id));
+  }
   if (orderMatch && method === "GET") {
     const order = await getOrder(service, orderMatch[1]);
     return order ? json(order) : json({ error: "Order not found" }, 404);
   }
   if (orderMatch && method === "PATCH") {
-    const { service: staffService, user } = await requireStaff(request, ["staff", "admin", "kitchen"]);
+    const { service: staffService, user, role } = await requireStaff(request, ["staff", "admin", "kitchen"]);
+    if (role === "kitchen" && !["preparing", "ready"].includes(body.status)) {
+      return json({ error: "Kitchen staff can only update preparation status" }, 403);
+    }
+    if (["rejected", "cancelled"].includes(body.status)) {
+      const order = await getOrder(staffService, orderMatch[1]);
+      if (!order) return json({ error: "Order not found" }, 404);
+      const transitions = {
+        pending: ["accepted", "rejected", "cancelled"],
+        accepted: ["preparing", "rejected", "cancelled"],
+        preparing: ["ready"],
+        ready: ["completed"],
+      };
+      if (!transitions[order.status]?.includes(body.status)) {
+        return json({ error: `Cannot change order from ${order.status} to ${body.status}` }, 409);
+      }
+      if (order.payment_status === "paid" || order.payment_status === "pending") {
+        return json({ error: "Orders with a paid or active payment cannot be rejected or cancelled" }, 409);
+      }
+      await cancelStripePayment(staffService, order);
+      const { error: cancelError } = await staffService.rpc("cancel_unpaid_order", { p_order_id: order.id });
+      assertNoError(cancelError);
+      if (body.status === "rejected") {
+        const { data: updated, error: updateError } = await staffService.from("orders")
+          .update({ status: "rejected", updated_at: new Date().toISOString() })
+          .eq("id", order.id).eq("status", "cancelled").select("id").maybeSingle();
+        assertNoError(updateError);
+        if (!updated) return json({ error: "Order status changed before rejection completed" }, 409);
+        const { error: historyError } = await staffService.from("order_status_history")
+          .insert({ order_id: order.id, status: "rejected", changed_by: user.id });
+        assertNoError(historyError);
+      }
+      return json(await getOrder(staffService, order.id));
+    }
     const { error } = await staffService.rpc("set_order_status", {
       p_order_id: orderMatch[1], p_status: body.status, p_actor: user.id,
     });
@@ -224,10 +290,14 @@ async function handle(request) {
   }
 
   if (method === "POST" && route === "payments/create") {
-    if (!process.env.STRIPE_SECRET_KEY) return json({ error: "Online payment is not configured" }, 503);
+    if (!process.env.STRIPE_SECRET_KEY || !process.env.STRIPE_PUBLISHABLE_KEY) {
+      return json({ error: "Online payment is not configured" }, 503);
+    }
     const order = await getOrder(service, body.orderId);
     if (!order) return json({ error: "Order not found" }, 404);
-    if (order.payment_status === "paid") return json({ error: "Order is already paid" }, 409);
+    if (order.status !== "pending" || order.payment_status === "paid" || order.payment_method !== "card") {
+      return json({ error: "This order is not awaiting card payment" }, 409);
+    }
     const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
     try {
       const intent = await stripe.paymentIntents.create({
@@ -304,7 +374,10 @@ async function handle(request) {
   if (tableMatch && method === "PATCH") {
     const { service: staffService } = await requireStaff(request, ["admin", "staff"]);
     const update = {};
-    if (body.tableNumber !== undefined) update.table_number = String(body.tableNumber).trim();
+    if (body.tableNumber !== undefined) {
+      update.table_number = String(body.tableNumber).trim();
+      if (!update.table_number) return json({ error: "Table number is required" }, 400);
+    }
     if (body.name !== undefined) update.name = String(body.name);
     if (body.active !== undefined) update.active = Boolean(body.active);
     const { data, error } = await staffService.from("tables").update(update).eq("id", Number(tableMatch[1])).select("*").maybeSingle();
@@ -331,8 +404,28 @@ async function handle(request) {
   if (productMatch && method === "PATCH") {
     const { service: staffService } = await requireStaff(request, ["admin", "staff"]);
     const update = {};
-    for (const [source, target] of [["name","name"],["description","description"],["imageUrl","image_url"],["available","available"],["featured","featured"],["stock","stock"],["price","price"]]) {
-      if (body[source] !== undefined) update[target] = body[source];
+    if (body.name !== undefined) {
+      update.name = String(body.name).trim();
+      if (!update.name) return json({ error: "Product name is required" }, 400);
+    }
+    for (const [source, target] of [["description","description"],["imageUrl","image_url"]]) {
+      if (body[source] !== undefined) update[target] = String(body[source]);
+    }
+    for (const field of ["available", "featured"]) {
+      if (body[field] !== undefined) {
+        if (typeof body[field] !== "boolean") return json({ error: `${field} must be a boolean` }, 400);
+        update[field] = body[field];
+      }
+    }
+    if (body.price !== undefined) {
+      const price = Number(body.price);
+      if (!Number.isFinite(price) || price < 0) return json({ error: "Price must be a non-negative number" }, 400);
+      update.price = price;
+    }
+    if (body.stock !== undefined) {
+      const stock = Number(body.stock);
+      if (!Number.isInteger(stock) || stock < 0) return json({ error: "Stock must be a non-negative integer" }, 400);
+      update.stock = stock;
     }
     if (body.category) {
       const { data: category, error } = await staffService.from("categories").select("id").eq("name", body.category).maybeSingle();
@@ -361,14 +454,25 @@ async function handle(request) {
   if (route === "admin/promotions" && method === "POST") {
     const { service: staffService } = await requireStaff(request, ["admin"]);
     const code = String(body.code || "").trim().toUpperCase();
+    const discountValue = Number(body.discountValue);
+    const startsAt = body.startsAt ? Date.parse(body.startsAt) : null;
+    const expiresAt = body.expiresAt ? Date.parse(body.expiresAt) : null;
     if (!/^[A-Z0-9_-]{1,32}$/.test(code) || !["percent", "fixed"].includes(body.discountType)
-      || !Number.isFinite(Number(body.discountValue)) || Number(body.discountValue) < 0) {
+      || !Number.isFinite(discountValue) || discountValue < 0
+      || (body.discountType === "percent" && discountValue > 100)
+      || (body.startsAt && !Number.isFinite(startsAt)) || (body.expiresAt && !Number.isFinite(expiresAt))
+      || (expiresAt !== null && expiresAt <= Date.now())
+      || (startsAt !== null && expiresAt !== null && startsAt >= expiresAt)) {
       return json({ error: "Valid code, discount type and non-negative value are required" }, 400);
     }
+    const { data: existing, error: existingError } = await staffService.from("promotions")
+      .select("id").eq("code", code).maybeSingle();
+    assertNoError(existingError);
+    if (existing) return json({ error: "Promotion code already exists" }, 409);
     const { data, error } = await staffService.from("promotions").insert({
       code, description: body.description || "", discount_type: body.discountType,
-      discount_value: Number(body.discountValue), starts_at: body.startsAt || null,
-      expires_at: body.expiresAt || null, active: body.active !== false,
+      discount_value: discountValue, starts_at: startsAt === null ? null : new Date(startsAt).toISOString(),
+      expires_at: expiresAt === null ? null : new Date(expiresAt).toISOString(), active: body.active !== false,
     }).select("*").single();
     assertNoError(error);
     return json(data, 201);

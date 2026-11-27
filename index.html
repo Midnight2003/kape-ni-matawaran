@@ -79,7 +79,7 @@
       meal:"https://images.unsplash.com/photo-1528736235302-52922df5c122?auto=format&fit=crop&w=700&q=85",
       general:"https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=700&q=85"
     };
-    let products=[],categories=[],cart=[],discount=0,promoCode=null,orderType="takeout",validDineInTable=false,activeProduct=null,sizeId=null,temp="Hot",qty=1,activeAddOns=new Set(),activeOrder=null,pendingPaymentOrder=null,paymentMethod="cash",stripeClient=null,stripeElements=null,stripePaymentElement=null;
+    let products=[],categories=[],cart=[],discount=0,promoCode=null,promoBusy=false,promoRevision=0,promoPromise=Promise.resolve(),orderType="takeout",validDineInTable=false,activeProduct=null,sizeId=null,temp="Hot",qty=1,activeAddOns=new Set(),editingCartIndex=null,activeOrder=null,pendingPaymentOrder=null,paymentMethod="cash",stripeClient=null,stripeElements=null,stripePaymentElement=null,lastOrderPollErrorAt=0;
     try{cart=JSON.parse(localStorage.getItem("kape-cart")||"[]")}catch{}
 
     async function api(path,options={}){
@@ -93,11 +93,16 @@
     function subtotal(){return cart.reduce((sum,i)=>sum+Number(i.unitPrice)*i.quantity,0)}
     function total(){return Math.max(0,subtotal()-discount)}
     function cartCount(){return cart.reduce((sum,i)=>sum+i.quantity,0)}
+    function cartChanged(){
+      if(promoCode)discount=0;
+      renderCart();
+      if(promoCode)promoPromise=validateCurrentPromo();
+    }
 
     async function loadMenu(){
       try{
         [categories,products]=await Promise.all([api("/api/categories"),api("/api/products")]);
-        renderFilters();renderProducts();
+        renderFilters();renderProducts();renderCart();
       }catch(error){$("#productGrid").innerHTML=`<p style="color:#9b3e35">${error.message}</p>`}
     }
     function renderFilters(){
@@ -124,49 +129,75 @@
     }
     function escapeHtml(v){return String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 
-    function openProduct(p){
-      activeProduct=p;sizeId=p.sizes?.[0]?.id||null;temp="Hot";qty=1;activeAddOns.clear();
+    function openProduct(p,existingItem=null){
+      editingCartIndex=existingItem?cart.indexOf(existingItem):null;
+      activeProduct=p;sizeId=existingItem?.sizeId??p.sizes?.[0]?.id??null;temp=existingItem?.temp||"Hot";qty=existingItem?.quantity||1;activeAddOns=new Set(existingItem?.addOnIds||[]);
       $("#modalImage").style.backgroundImage=`url('${p.image_url||fallbackImages.general}')`;
       $("#modalName").textContent=p.name;$("#modalDescription").textContent=p.description||"";
-      $("#sizeOption").innerHTML=p.sizes?.length?`<div class="option-title">Size</div><div class="pills">${p.sizes.map((s,i)=>`<button class="pill ${i===0?'active':''}" data-size="${s.id}" data-adjust="${s.price_adjustment}">${escapeHtml(s.name)}</button>`).join("")}</div>`:"";
-      $("#temperatureOption").innerHTML=`<div class="option-title">Temperature</div><div class="pills">${["Hot","Iced"].map((t,i)=>`<button class="pill ${i===0?'active':''}" data-temp="${t}">${t}</button>`).join("")}</div>`;
-      $("#addonOption").innerHTML=p.options?.length?`<div class="option-title">Extras</div><div class="pills">${p.options.map(o=>`<button class="pill" data-addon="${o.id}" data-addon-price="${o.price}">${escapeHtml(o.name)} ${o.price?"+"+pesos(o.price):""}</button>`).join("")}</div>`:"";
-      $("#instructions").value="";$("#qty").textContent="1";updateItemTotal();$("#productModal").classList.add("open");
+      $("#sizeOption").innerHTML=p.sizes?.length?`<div class="option-title">Size</div><div class="pills">${p.sizes.map(s=>`<button class="pill ${Number(sizeId)===Number(s.id)?'active':''}" data-size="${s.id}" data-adjust="${s.price_adjustment}">${escapeHtml(s.name)}</button>`).join("")}</div>`:"";
+      $("#temperatureOption").innerHTML=`<div class="option-title">Temperature</div><div class="pills">${["Hot","Iced"].map(t=>`<button class="pill ${temp===t?'active':''}" data-temp="${t}">${t}</button>`).join("")}</div>`;
+      $("#addonOption").innerHTML=p.options?.length?`<div class="option-title">Extras · Required options must be selected</div><div class="pills">${p.options.map(o=>`<button class="pill ${activeAddOns.has(Number(o.id))?'active':''}" data-addon="${o.id}" data-addon-price="${o.price}" aria-pressed="${activeAddOns.has(Number(o.id))}">${escapeHtml(o.name)} ${o.price?"+"+pesos(o.price):""}${o.required?" · Required":""}</button>`).join("")}</div>`:"";
+      $("#instructions").value=existingItem?.specialInstructions||"";updateItemTotal();$("#productModal").classList.add("open");
     }
-    function selectedSizeAdjust(){const s=activeProduct?.sizes?.find(x=>x.id===sizeId);return s?Number(s.price_adjustment):0}
+    function selectedSizeAdjust(){const s=activeProduct?.sizes?.find(x=>Number(x.id)===Number(sizeId));return s?Number(s.price_adjustment):0}
     function updateItemTotal(){
       let unit=Number(activeProduct?.price||0)+selectedSizeAdjust();
       $$("#addonOption [data-addon]").forEach(b=>{if(activeAddOns.has(Number(b.dataset.addon)))unit+=Number(b.dataset.addonPrice)});
-      $("#itemTotal").textContent=pesos(unit*qty);$("#qty").textContent=qty;
+      const reserved=cart.reduce((sum,item,index)=>sum+(item.productId===activeProduct?.id&&index!==editingCartIndex?item.quantity:0),0);
+      const available=Math.max(0,Number(activeProduct?.stock||0)-reserved);
+      const missingRequired=(activeProduct?.options||[]).some(option=>option.required&&!activeAddOns.has(Number(option.id)));
+      $("#itemTotal").textContent=pesos(unit*qty);$("#qty").textContent=qty;$("#qtyPlus").disabled=qty>=available;
+      $("#addToCart").disabled=missingRequired||qty>available;
+      $("#addToCart").textContent=missingRequired?"Select required options":qty>available?"Not enough stock":editingCartIndex===null?"Add to order":"Save changes";
     }
-    $("#closeProduct").onclick=()=>$("#productModal").classList.remove("open");
-    $("#productModal").onclick=e=>{if(e.target===e.currentTarget)e.currentTarget.classList.remove("open")};
+    $("#closeProduct").onclick=()=>{$("#productModal").classList.remove("open");editingCartIndex=null};
+    $("#productModal").onclick=e=>{if(e.target===e.currentTarget){e.currentTarget.classList.remove("open");editingCartIndex=null}};
     $("#sizeOption").onclick=e=>{const b=e.target.closest("[data-size]");if(!b)return;sizeId=Number(b.dataset.size);$$("#sizeOption .pill").forEach(x=>x.classList.remove("active"));b.classList.add("active");updateItemTotal()};
     $("#temperatureOption").onclick=e=>{const b=e.target.closest("[data-temp]");if(!b)return;temp=b.dataset.temp;$$("#temperatureOption .pill").forEach(x=>x.classList.remove("active"));b.classList.add("active")};
-    $("#addonOption").onclick=e=>{const b=e.target.closest("[data-addon]");if(!b)return;const id=Number(b.dataset.addon);activeAddOns.has(id)?activeAddOns.delete(id):activeAddOns.add(id);b.classList.toggle("active");updateItemTotal()};
+    $("#addonOption").onclick=e=>{const b=e.target.closest("[data-addon]");if(!b)return;const id=Number(b.dataset.addon);activeAddOns.has(id)?activeAddOns.delete(id):activeAddOns.add(id);b.classList.toggle("active");b.setAttribute("aria-pressed",String(activeAddOns.has(id)));updateItemTotal()};
     $("#qtyMinus").onclick=()=>{qty=Math.max(1,qty-1);updateItemTotal()};
-    $("#qtyPlus").onclick=()=>{qty++;updateItemTotal()};
+    $("#qtyPlus").onclick=()=>{if(!$("#qtyPlus").disabled){qty++;updateItemTotal()}};
     $("#addToCart").onclick=()=>{
+      if($("#addToCart").disabled)return;
       const unit=Number(activeProduct.price)+selectedSizeAdjust()+[...activeAddOns].reduce((sum,id)=>sum+Number(activeProduct.options?.find(o=>o.id===id)?.price||0),0);
       const key=[activeProduct.id,sizeId,temp,[...activeAddOns].sort().join("-"),$("#instructions").value].join("|");
-      const found=cart.find(i=>i.key===key);
-      if(found)found.quantity+=qty;else cart.push({key,productId:activeProduct.id,name:activeProduct.name,quantity:qty,unitPrice:unit,sizeId,temp,addOnIds:[...activeAddOns],specialInstructions:$("#instructions").value,image:activeProduct.image_url||fallbackImages.general});
-      saveCart();renderCart();$("#productModal").classList.remove("open");toast("Added to your order");
+      const updated={key,productId:activeProduct.id,name:activeProduct.name,quantity:qty,unitPrice:unit,sizeId,temp,addOnIds:[...activeAddOns],specialInstructions:$("#instructions").value,image:activeProduct.image_url||fallbackImages.general};
+      if(editingCartIndex!==null){
+        const duplicate=cart.findIndex((item,index)=>index!==editingCartIndex&&item.key===key);
+        if(duplicate>=0){cart[duplicate].quantity+=qty;cart.splice(editingCartIndex,1)}else cart[editingCartIndex]=updated;
+      }else{
+        const found=cart.find(i=>i.key===key);
+        if(found)found.quantity+=qty;else cart.push(updated);
+      }
+      editingCartIndex=null;cartChanged();$("#productModal").classList.remove("open");toast("Added to your order");
     };
 
     function renderCart(){
       const count=cartCount();
-      $("#cartCount").textContent=`${count} item${count===1?"":"s"}`;$("#mobileCount").textContent=`${count} item${count===1?"":"s"}`;$("#mobileTotal").textContent=`${pesos(total())} · View order`;
-      $("#subtotal").textContent=pesos(subtotal());$("#discount").textContent="-"+pesos(discount);$("#total").textContent=pesos(total());$("#checkoutTotal").textContent=pesos(total());
-      $("#checkout").disabled=!cart.length;
-      $("#cartItems").innerHTML=cart.length?cart.map((item,index)=>`<div class="cart-item"><div class="thumb" style="background-image:url('${item.image}')"></div><div><div class="cart-name">${escapeHtml(item.name)}</div><div class="cart-options">${escapeHtml(item.temp)} · ${item.quantity}</div><div class="qty"><button data-minus="${index}">−</button><span>${item.quantity}</span><button data-plus="${index}">+</button></div></div><div class="line-price">${pesos(item.unitPrice*item.quantity)}</div></div>`).join(""):`<div class="empty">Your order is empty<br><span>Choose something delicious</span></div>`;
+      const displayedTotal=pendingPaymentOrder?Number(pendingPaymentOrder.total):total();
+      $("#cartCount").textContent=`${count} item${count===1?"":"s"}`;$("#mobileCount").textContent=`${count} item${count===1?"":"s"}`;$("#mobileTotal").textContent=`${pesos(displayedTotal)} · View order`;
+      $("#subtotal").textContent=pesos(subtotal());$("#discount").textContent="-"+pesos(discount);$("#total").textContent=pesos(displayedTotal);$("#checkoutTotal").textContent=pesos(displayedTotal);
+      $("#checkout").disabled=!cart.length||promoBusy;
+      if(stripeElements&&cart.length)stripeElements.update({amount:Math.max(1,Math.round(displayedTotal*100))});
+      $("#cartItems").innerHTML=cart.length?cart.map((item,index)=>{
+        const product=products.find(p=>p.id===item.productId),size=product?.sizes?.find(s=>Number(s.id)===Number(item.sizeId))?.name;
+        const addOns=(item.addOnIds||[]).map(id=>product?.options?.find(option=>Number(option.id)===Number(id))?.name).filter(Boolean);
+        const details=[size,item.temp,addOns.join(", ")].filter(Boolean).join(" · ");
+        return `<div class="cart-item"><div class="thumb" style="background-image:url('${item.image}')"></div><div><button class="cart-name" data-edit="${index}" style="border:0;background:none;color:inherit;padding:0;text-align:left;font:inherit;cursor:pointer">${escapeHtml(item.name)} · Edit</button><div class="cart-options">${escapeHtml(details)} · ${item.quantity}${item.specialInstructions?`<br>${escapeHtml(item.specialInstructions)}`:""}</div><div class="qty"><button data-minus="${index}">−</button><span>${item.quantity}</span><button data-plus="${index}">+</button></div></div><div class="line-price">${pesos(item.unitPrice*item.quantity)}</div></div>`;
+      }).join(""):`<div class="empty">Your order is empty<br><span>Choose something delicious</span></div>`;
       saveCart();
     }
     $("#cartItems").onclick=e=>{
-      const minus=e.target.closest("[data-minus]"),plus=e.target.closest("[data-plus]");
+      const edit=e.target.closest("[data-edit]"),minus=e.target.closest("[data-minus]"),plus=e.target.closest("[data-plus]");
+      if(edit){const item=cart[Number(edit.dataset.edit)],product=products.find(p=>p.id===item.productId);if(product)openProduct(product,item);return}
       if(minus){const i=Number(minus.dataset.minus);cart[i].quantity--;if(cart[i].quantity<=0)cart.splice(i,1)}
-      if(plus)cart[Number(plus.dataset.plus)].quantity++;
-      renderCart();
+      if(plus){
+        const i=Number(plus.dataset.plus),item=cart[i],product=products.find(p=>p.id===item.productId);
+        const totalForProduct=cart.filter(line=>line.productId===item.productId).reduce((sum,line)=>sum+line.quantity,0);
+        if(product&&totalForProduct>=Number(product.stock)){toast("No more stock is available");return}
+        item.quantity++;
+      }
+      cartChanged();
     };
     $$(".order-type button").forEach(b=>b.onclick=()=>{
       if(b.dataset.orderType==="dine-in"&&!validDineInTable)return;
@@ -174,8 +205,31 @@
       orderType=b.dataset.orderType;
       $("#tableValue").textContent=orderType==="takeout"?"Takeout · counter pickup":"Table "+new URLSearchParams(location.search).get("table")+" · dine in";
     });
+    async function validateCurrentPromo(){
+      const code=promoCode,revision=++promoRevision;
+      if(!code){discount=0;promoBusy=false;renderCart();return}
+      promoBusy=true;$("#applyPromo").disabled=true;$("#applyPromo").textContent="Checking";renderCart();
+      try{
+        const result=await api("/api/promotions/validate?code="+encodeURIComponent(code)+"&subtotal="+subtotal());
+        if(revision!==promoRevision||code!==promoCode)return;
+        discount=Number(result.discount);$("#applyPromo").textContent="Applied";
+      }catch(error){
+        if(revision!==promoRevision||code!==promoCode)return;
+        promoCode=null;discount=0;$("#applyPromo").textContent="Apply";toast(error.message);
+      }finally{
+        if(revision===promoRevision){promoBusy=false;$("#applyPromo").disabled=false;renderCart()}
+      }
+    }
     $("#applyPromo").onclick=async()=>{
-      try{const result=await api("/api/promotions/validate?code="+encodeURIComponent($("#promoCode").value.trim())+"&subtotal="+subtotal());promoCode=$("#promoCode").value.trim().toUpperCase();discount=Number(result.discount);$("#applyPromo").textContent="Applied";renderCart()}catch(error){promoCode=null;discount=0;$("#applyPromo").textContent="Invalid";toast(error.message);renderCart()}
+      const code=$("#promoCode").value.trim().toUpperCase();
+      if(!code){promoCode=null;discount=0;promoRevision++;promoBusy=false;promoPromise=Promise.resolve();$("#applyPromo").disabled=false;$("#applyPromo").textContent="Apply";renderCart();return}
+      $("#promoCode").value=code;promoCode=code;promoPromise=validateCurrentPromo();await promoPromise;
+    };
+    $("#promoCode").oninput=()=>{
+      if(promoCode&&$("#promoCode").value.trim().toUpperCase()!==promoCode){
+        promoCode=null;discount=0;promoRevision++;promoBusy=false;promoPromise=Promise.resolve();
+        $("#applyPromo").disabled=false;$("#applyPromo").textContent="Apply";renderCart();
+      }
     };
     $("#promoHero").onclick=()=>{$("#promoCode").value="WELCOME10";$("#applyPromo").click();window.scrollTo({top:document.querySelector(".hero").offsetTop,behavior:"smooth"})};
 
@@ -208,25 +262,53 @@
       if(!publishableKey)throw new Error("Online payments are not configured");
       const Stripe=await loadStripeSdk();
       stripeClient=Stripe(publishableKey);
-      stripeElements=stripeClient.elements({mode:"payment",amount:Math.round(total()*100),currency:"php"});
+      stripeElements=stripeClient.elements({mode:"payment",amount:Math.round((pendingPaymentOrder?Number(pendingPaymentOrder.total):total())*100),currency:"php"});
       stripePaymentElement=stripeElements.create("payment");
       stripePaymentElement.mount("#stripePaymentElement");
     }
     $("#checkout").onclick=async()=>{
+      if(!cart.length)return;
+      await promoPromise;
+      if(!cart.length)return;
+      $("#checkoutError").textContent="";
       $("#checkoutModal").classList.add("open");
       $("#checkoutSummary").innerHTML=cart.map(i=>`<div style="display:flex;justify-content:space-between;font-size:12px;margin:7px 0"><span>${i.quantity}× ${escapeHtml(i.name)}</span><strong>${pesos(i.unitPrice*i.quantity)}</strong></div>`).join("");
       try{
         const methods=await api("/api/payment-methods");
-        $("#payments").innerHTML=(methods.card?`<button class="pay" data-payment="card">Online card / wallet</button>`:"")+`<button class="pay active" data-payment="cash">Pay at counter</button>`;
-        paymentMethod="cash";$("#cardFields").style.display="none";
+        const cardAvailable=methods.card&&total()>0;
+        if(pendingPaymentOrder&&!cardAvailable)throw new Error("The existing online payment cannot be retried. Close checkout to cancel it.");
+        $("#payments").innerHTML=(cardAvailable?`<button class="pay ${pendingPaymentOrder?'active':''}" data-payment="card">Online card / wallet</button>`:"")+`<button class="pay ${pendingPaymentOrder?'':'active'}" data-payment="cash" ${pendingPaymentOrder?'disabled':''}>Pay at counter</button>`;
+        paymentMethod=pendingPaymentOrder?"card":"cash";$("#cardFields").style.display=paymentMethod==="card"?"block":"none";
+        if(paymentMethod==="card")await mountStripeElement(methods.publishableKey);
         $$(".pay").forEach(b=>b.onclick=async()=>{
+          if(pendingPaymentOrder&&b.dataset.payment!==paymentMethod)return;
           $$(".pay").forEach(x=>x.classList.remove("active"));b.classList.add("active");
           paymentMethod=b.dataset.payment;$("#cardFields").style.display=paymentMethod==="card"?"block":"none";
           if(paymentMethod==="card")try{await mountStripeElement(methods.publishableKey)}catch(error){$("#checkoutError").textContent=error.message}
         });
-      }catch{$("#payments").innerHTML=`<button class="pay active" data-payment="cash">Pay at counter</button>`}
+      }catch(error){
+        if(pendingPaymentOrder){
+          $("#payments").innerHTML=`<button class="pay active" data-payment="card" disabled>Online card / wallet</button><button class="pay" data-payment="cash" disabled>Pay at counter</button>`;
+          paymentMethod="card";$("#cardFields").style.display="block";$("#checkoutError").textContent=error.message;
+        }else{
+          $("#payments").innerHTML=`<button class="pay active" data-payment="cash">Pay at counter</button>`;
+          paymentMethod="cash";$("#cardFields").style.display="none";
+        }
+      }
     };
-    $("#closeCheckout").onclick=()=>$("#checkoutModal").classList.remove("open");
+    async function cancelPendingPayment(){
+      if(!pendingPaymentOrder)return true;
+      try{
+        const cancelled=await api("/api/orders/"+encodeURIComponent(pendingPaymentOrder.id)+"/cancel",{method:"POST"});
+        if(cancelled.status!=="cancelled")throw new Error("The unpaid order could not be cancelled");
+        pendingPaymentOrder=null;activeOrder=null;paymentMethod="cash";promoCode=null;discount=0;promoBusy=false;
+        $("#promoCode").value="";$("#applyPromo").textContent="Apply";renderCart();return true;
+      }catch(error){$("#checkoutError").textContent=error.message;return false}
+    }
+    $("#closeCheckout").onclick=async()=>{
+      if(pendingPaymentOrder&&!(await cancelPendingPayment()))return;
+      $("#checkoutModal").classList.remove("open");
+    };
     $("#placeOrder").onclick=async()=>{
       $("#checkoutError").textContent="";
       if(!cart.length){$("#checkoutError").textContent="Your order is empty";return}
@@ -236,17 +318,28 @@
         const tableNumber=new URLSearchParams(location.search).get("table");
         const tableToken=new URLSearchParams(location.search).get("token");
         if(orderType==="dine-in"&&!validDineInTable)throw new Error("Scan an active table QR code or choose takeout");
-        const order=pendingPaymentOrder||await api("/api/orders",{method:"POST",body:JSON.stringify({tableNumber,tableToken,orderType,serviceType:orderType==="dine-in"?"Serve to Table":"Counter pickup",paymentMethod,promoCode,notes:$("#orderNotes").value,items:cart.map(i=>({productId:i.productId,quantity:i.quantity,sizeId:i.sizeId,addOnIds:i.addOnIds,temperature:i.temp,specialInstructions:i.specialInstructions}))})});
+        let order=pendingPaymentOrder||await api("/api/orders",{method:"POST",body:JSON.stringify({tableNumber,tableToken,orderType,serviceType:orderType==="dine-in"?"Serve to Table":"Counter pickup",paymentMethod,promoCode,notes:$("#orderNotes").value,items:cart.map(i=>({productId:i.productId,quantity:i.quantity,sizeId:i.sizeId,addOnIds:i.addOnIds,temperature:i.temp,specialInstructions:i.specialInstructions}))})});
         pendingPaymentOrder=order;activeOrder=order;
         if(paymentMethod==="card"){
           try{
-            const intent=await api("/api/payments/create",{method:"POST",body:JSON.stringify({orderId:order.id})});
-            if(!intent.clientSecret)throw new Error("Online payment setup is unavailable");
-            const returnUrl=new URL(location.href);returnUrl.searchParams.set("orderId",order.id);
-            const result=await stripeClient.confirmPayment({elements:stripeElements,clientSecret:intent.clientSecret,confirmParams:{return_url:returnUrl.toString()},redirect:"if_required"});
-            if(result.error)throw new Error(result.error.message||"Payment was not confirmed");
-            if(!["succeeded","processing","requires_action"].includes(result.paymentIntent?.status))throw new Error("Payment has not completed");
-          }catch(error){pendingPaymentOrder=order;throw new Error(error.message)}
+            let currentOrder=await api("/api/orders/"+encodeURIComponent(order.id));
+            if(currentOrder.payment_status==="paid")order=currentOrder;
+            else{
+              const intent=await api("/api/payments/create",{method:"POST",body:JSON.stringify({orderId:order.id})});
+              if(!intent.clientSecret)throw new Error("Online payment setup is unavailable");
+              const returnUrl=new URL(location.href);returnUrl.searchParams.set("orderId",order.id);
+              const result=await stripeClient.confirmPayment({elements:stripeElements,clientSecret:intent.clientSecret,confirmParams:{return_url:returnUrl.toString()},redirect:"if_required"});
+              if(result.error)throw new Error(result.error.message||"Payment was not confirmed");
+              if(!["succeeded","processing","requires_action"].includes(result.paymentIntent?.status))throw new Error("Payment has not completed");
+            }
+          }catch(error){
+            const current=await api("/api/orders/"+encodeURIComponent(order.id)).catch(()=>null);
+            if(current?.payment_status==="paid")order=current;
+            else{
+              if(current?.status==="cancelled"){pendingPaymentOrder=null;activeOrder=null}else pendingPaymentOrder=order;
+              throw new Error(error.message);
+            }
+          }
         }
         const confirmedOrder=paymentMethod==="card"?await api("/api/orders/"+encodeURIComponent(order.id)):order;
         activeOrder=confirmedOrder;
@@ -258,12 +351,17 @@
     };
     function renderOrderConfirmation(order){
       const onlinePayment=order.payment_method==="stripe"||order.payment_method==="card";
-      const paymentText=onlinePayment?`Payment: ${escapeHtml(order.payment_status)}`:"Payment: Pay at counter";
-      $("#confirmationModal h2").textContent=onlinePayment&&order.payment_status!=="paid"?"Order received":"Order confirmed";
+      const paymentText=Number(order.total)===0?"No payment due":onlinePayment?`Payment: ${escapeHtml(order.payment_status)}`:"Payment: Pay at counter";
+      $("#confirmationModal h2").textContent=order.status==="cancelled"?"Order cancelled":order.status==="rejected"?"Order rejected":onlinePayment&&order.payment_status!=="paid"?"Order received":"Order confirmed";
       $("#confirmationText").innerHTML=`Order <strong>${escapeHtml(order.order_number||order.id)}</strong> · ${pesos(order.total)}<br>Estimated preparation time: ${order.estimated_minutes} minutes<br>${paymentText}`;
+      $("#trackOrder").textContent=["cancelled","rejected"].includes(order.status)?"Continue shopping":"Track order";
       renderConfirmationStatus(order.status);
     }
     function renderConfirmationStatus(status){
+      if(["cancelled","rejected"].includes(status)){
+        $("#confirmationStatus").innerHTML=`<div class="status-row"><div class="dot current"></div><strong>Order ${status}</strong></div>`;
+        return;
+      }
       const steps=["pending","accepted","preparing","ready","completed"],labels=["Order received","Accepted","Being prepared","Ready","Completed"];
       const index=steps.indexOf(status);
       $("#confirmationStatus").innerHTML=labels.map((label,i)=>`<div class="status-row"><div class="dot ${i<index?"done":i===index?"current":""}"></div><strong>${label}</strong></div>`).join("");
@@ -275,33 +373,77 @@
         renderConfirmationStatus(activeOrder.status);
         if($("#confirmationModal").classList.contains("open"))renderOrderConfirmation(activeOrder);
         if($("#ordersView").style.display==="block")await loadTrackedOrder();
-      }catch{}
+      }catch(error){
+        if(Date.now()-lastOrderPollErrorAt>30000){toast("Order tracking unavailable: "+error.message);lastOrderPollErrorAt=Date.now()}
+      }
     }
     async function resumeRedirectedOrder(){
       const url=new URL(location.href),orderId=url.searchParams.get("orderId");
       if(!orderId)return;
       try{
         activeOrder=await api("/api/orders/"+encodeURIComponent(orderId));
-        pendingPaymentOrder=null;localStorage.removeItem("kape-cart");cart=[];discount=0;promoCode=null;renderCart();
-        renderOrderConfirmation(activeOrder);$("#confirmationModal").classList.add("open");
+        const redirectStatus=url.searchParams.get("redirect_status");
+        const onlinePayment=["stripe","card"].includes(activeOrder.payment_method);
+        const retryPayment=onlinePayment&&activeOrder.status==="pending"&&activeOrder.payment_status!=="paid"
+          &&(activeOrder.payment_status==="failed"||!["succeeded","processing"].includes(redirectStatus));
+        if(retryPayment){
+          await restoreCartFromOrder(activeOrder);
+          pendingPaymentOrder=activeOrder;$("#checkoutModal").classList.add("open");
+          await $("#checkout").onclick();
+          $("#checkoutError").textContent="Payment was not completed. Retry it here, or close checkout to cancel the order.";
+        }else if(["cancelled","rejected"].includes(activeOrder.status)){
+          await restoreCartFromOrder(activeOrder,false);
+          renderOrderConfirmation(activeOrder);$("#confirmationModal").classList.add("open");
+        }else{
+          pendingPaymentOrder=null;localStorage.removeItem("kape-cart");cart=[];discount=0;promoCode=null;renderCart();
+          renderOrderConfirmation(activeOrder);$("#confirmationModal").classList.add("open");
+        }
         ["orderId","payment_intent","payment_intent_client_secret","redirect_status"].forEach(key=>url.searchParams.delete(key));
         history.replaceState(null,"",url.pathname+url.search+url.hash);
       }catch(error){toast(error.message)}
     }
-    $("#trackOrder").onclick=async()=>{$("#confirmationModal").classList.remove("open");$("#menuView").style.display="none";$("#ordersView").style.display="block";$("#pageTitle").textContent="My order";$("#pageSubtitle").textContent=activeOrder?.id||"";await loadTrackedOrder()};
+    async function restoreCartFromOrder(order,preserveDiscount=true){
+      await menuPromise;
+      cart=(order.items||[]).map(item=>{
+        let customization=item.customizations||{};
+        if(typeof customization==="string"){try{customization=JSON.parse(customization)}catch{customization={}}}
+        const product=products.find(p=>Number(p.id)===Number(item.product_id));
+        const sizeId=product?.sizes?.find(size=>size.name===customization.size)?.id??null;
+        const addOnIds=(customization.addOns||[]).map(addOn=>Number(addOn.id));
+        const temp=customization.temperature||"Hot",specialInstructions=item.special_instructions||"";
+        return {key:[item.product_id,sizeId,temp,[...addOnIds].sort().join("-"),specialInstructions].join("|"),
+          productId:Number(item.product_id),name:item.name,quantity:Number(item.quantity),unitPrice:Number(item.unit_price),
+          sizeId,temp,addOnIds,specialInstructions,image:product?.image_url||fallbackImages.general};
+      });
+      discount=preserveDiscount?Number(order.discount||0):0;promoCode=null;promoBusy=false;promoPromise=Promise.resolve();
+      $("#promoCode").value="";$("#applyPromo").textContent="Apply";$("#applyPromo").disabled=false;
+      saveCart();renderCart();
+    }
+    $("#trackOrder").onclick=async()=>{
+      $("#confirmationModal").classList.remove("open");
+      if(["cancelled","rejected"].includes(activeOrder?.status)){
+        $("#menuView").style.display="block";$("#ordersView").style.display="none";
+        $("#pageTitle").textContent="Good morning!";$("#pageSubtitle").textContent="Fresh coffee, made just for you.";
+        return;
+      }
+      $("#menuView").style.display="none";$("#ordersView").style.display="block";
+      $("#pageTitle").textContent="My order";$("#pageSubtitle").textContent=activeOrder?.id||"";
+      try{await loadTrackedOrder()}catch(error){toast(error.message)}
+    };
     async function loadTrackedOrder(){
       if(!activeOrder)return;
       const order=await api("/api/orders/"+encodeURIComponent(activeOrder.id));activeOrder=order;
-      $("#ordersView").innerHTML=`<div style="background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px"><div style="display:flex;justify-content:space-between"><h2 style="font-family:Georgia;margin:0">Order ${order.id}</h2><strong>${pesos(order.total)}</strong></div><p style="color:var(--muted);font-size:12px">${order.table_number?"Table "+order.table_number:"Takeout"} · ${order.status}</p><div class="status-card">${renderStatusRows(order.status)}</div><h3 style="font-size:13px;margin-top:18px">Items</h3>${order.items.map(i=>`<div style="display:flex;justify-content:space-between;border-top:1px solid var(--line);padding:10px 0;font-size:12px"><span>${i.quantity}× ${escapeHtml(i.name)}</span><strong>${pesos(i.unit_price*i.quantity)}</strong></div>`).join("")}</div>`;
+      $("#ordersView").innerHTML=`<div style="background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px"><div style="display:flex;justify-content:space-between"><h2 style="font-family:Georgia;margin:0">Order ${escapeHtml(order.order_number||order.id)}</h2><strong>${pesos(order.total)}</strong></div><p style="color:var(--muted);font-size:12px">${order.table_number?"Table "+escapeHtml(order.table_number):"Takeout"} · ${escapeHtml(order.status)}</p><div class="status-card">${renderStatusRows(order.status)}</div><h3 style="font-size:13px;margin-top:18px">Items</h3>${order.items.map(i=>{let customization=i.customizations||{};if(typeof customization==="string"){try{customization=JSON.parse(customization)}catch{customization={}}}const details=[customization.size,customization.temperature,...(customization.addOns||[]).map(addOn=>addOn.name)].filter(Boolean).join(" · ");return `<div style="border-top:1px solid var(--line);padding:10px 0;font-size:12px"><div style="display:flex;justify-content:space-between"><span>${i.quantity}× ${escapeHtml(i.name)}</span><strong>${pesos(i.unit_price*i.quantity)}</strong></div>${details?`<small>${escapeHtml(details)}</small>`:""}${i.special_instructions?`<small><br>Note: ${escapeHtml(i.special_instructions)}</small>`:""}</div>`}).join("")}</div>`;
     }
     function renderStatusRows(status){
+      if(["cancelled","rejected"].includes(status))return `<div class="status-row"><div class="dot current"></div><strong>Order ${status}</strong></div>`;
       const steps=["pending","accepted","preparing","ready","completed"],labels=["Order received","Accepted","Being prepared","Ready","Completed"],index=steps.indexOf(status);
       return labels.map((label,i)=>`<div class="status-row"><div class="dot ${i<index?"done":i===index?"current":""}"></div><strong>${label}</strong></div>`).join("");
     }
     $$(".nav button[data-view]").forEach(b=>b.onclick=()=>{$$(".nav button[data-view]").forEach(x=>x.classList.remove("active"));b.classList.add("active");if(b.dataset.view==="menu"){$("#menuView").style.display="block";$("#ordersView").style.display="none";$("#pageTitle").textContent="Good morning!";$("#pageSubtitle").textContent="Fresh coffee, made just for you."}else{$("#menuView").style.display="none";$("#ordersView").style.display="block";$("#pageTitle").textContent="My orders";$("#pageSubtitle").textContent="Track your active order";loadTrackedOrder()}});
     $("#mobileCart").onclick=()=>$("#cart").classList.toggle("open");
     $("#search").oninput=renderProducts;
-    loadMenu();renderCart();validateTable();resumeRedirectedOrder();setInterval(pollOrder,10000);
+    const menuPromise=loadMenu();renderCart();validateTable();resumeRedirectedOrder();setInterval(pollOrder,10000);
   </script>
 </body>
 </html>

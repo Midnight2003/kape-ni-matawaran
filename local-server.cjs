@@ -8,7 +8,7 @@ const QRCode = require("qrcode");
 const stripe = process.env.STRIPE_SECRET_KEY ? require("stripe")(process.env.STRIPE_SECRET_KEY) : null;
 
 const root = __dirname;
-const db = new DatabaseSync(path.join(root, "data.sqlite"));
+const db = new DatabaseSync(process.env.KAPE_DB_PATH || path.join(root, "data.sqlite"));
 
 db.exec(`
   PRAGMA foreign_keys = ON;
@@ -36,7 +36,7 @@ db.exec(`
   );
   CREATE TABLE IF NOT EXISTS tables (
     id INTEGER PRIMARY KEY AUTOINCREMENT, table_number TEXT UNIQUE NOT NULL, name TEXT,
-    active INTEGER NOT NULL DEFAULT 1
+    qr_token TEXT UNIQUE, active INTEGER NOT NULL DEFAULT 1
   );
   CREATE TABLE IF NOT EXISTS promotions (
     id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, description TEXT,
@@ -68,11 +68,22 @@ db.exec(`
   );
 `);
 
+if (!db.prepare("PRAGMA table_info(tables)").all().some(column => column.name === "qr_token")) {
+  db.exec("ALTER TABLE tables ADD COLUMN qr_token TEXT");
+}
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS tables_qr_token_unique ON tables(qr_token)");
+for (const table of db.prepare("SELECT id FROM tables WHERE qr_token IS NULL").all()) {
+  db.prepare("UPDATE tables SET qr_token=? WHERE id=?").run(crypto.randomUUID(), table.id);
+}
+
 function seed() {
   const now = new Date().toISOString();
   db.exec("INSERT OR IGNORE INTO roles (name) VALUES ('customer'),('staff'),('admin'),('kitchen')");
   db.exec("INSERT OR IGNORE INTO categories (name,sort_order) VALUES ('Coffee',1),('Non-Coffee',2),('Pastries',3),('Meals',4)");
-  db.exec("INSERT OR IGNORE INTO tables (table_number,name,active) VALUES ('05','Dine In Area',1),('06','Dine In Area',1),('10','Window Table',1)");
+  const insertTable = db.prepare("INSERT OR IGNORE INTO tables (table_number,name,active,qr_token) VALUES (?,?,1,?)");
+  for (const [number, name] of [["05", "Dine In Area"], ["06", "Dine In Area"], ["10", "Window Table"]]) {
+    insertTable.run(number, name, crypto.randomUUID());
+  }
   db.exec("INSERT OR IGNORE INTO promotions (code,description,discount_type,discount_value,expires_at,active) VALUES ('WELCOME10','10% welcome discount','percent',10,datetime('now','+365 days'),1)");
 
   const count = db.prepare("SELECT COUNT(*) AS count FROM products").get().count;
@@ -100,10 +111,11 @@ function sendJson(res, status, value) {
   res.writeHead(status, {"Content-Type":"application/json","Cache-Control":"no-store"});
   res.end(JSON.stringify(value));
 }
+function requestError(message,status=400) { return Object.assign(new Error(message),{status}); }
 function readJson(req) {
   return new Promise((resolve,reject) => {
-    let body=""; req.on("data",chunk => {body += chunk; if(body.length>2e6) reject(new Error("Request too large"));});
-    req.on("end",() => {try {resolve(body ? JSON.parse(body) : {});} catch {reject(new Error("Invalid JSON"));}});
+    let body=""; req.on("data",chunk => {body += chunk; if(body.length>2e6) reject(requestError("Request too large",413));});
+    req.on("end",() => {try {resolve(body ? JSON.parse(body) : {});} catch {reject(requestError("Invalid JSON"));}});
   });
 }
 function requireAuth(req,res,roles) {
@@ -118,63 +130,83 @@ function roleFor(req,res,userId) {
   return db.prepare("SELECT r.name role FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?").get(userId);
 }
 
-function validateTable(tableNumber) {
-  if (!tableNumber) return null;
-  return db.prepare("SELECT id,table_number,name,active FROM tables WHERE table_number=?").get(tableNumber);
+function validateTable(tableNumber, token) {
+  if (!tableNumber || !token) return null;
+  return db.prepare("SELECT id,table_number,name,qr_token,active FROM tables WHERE table_number=? AND qr_token=?")
+    .get(tableNumber, token);
 }
 function validatePromotion(code,subtotal) {
+  if(!Number.isFinite(subtotal)||subtotal<0) throw requestError("Invalid order subtotal");
   if(!code) return {discount:0,promotion:null};
   const now=new Date().toISOString();
   const promo=db.prepare("SELECT * FROM promotions WHERE code=? COLLATE NOCASE AND active=1").get(code);
-  if(!promo) throw new Error("Invalid promotional code");
-  if(promo.starts_at && promo.starts_at>now) throw new Error("Promotional code is not active");
-  if(promo.expires_at && promo.expires_at<now) throw new Error("Promotional code has expired");
-  const discount=promo.discount_type==="percent" ? subtotal*promo.discount_value/100 : promo.discount_value;
-  return {discount:Math.min(discount,subtotal),promotion:promo};
+  if(!promo) throw requestError("Invalid promotional code");
+  if(promo.starts_at && promo.starts_at>now) throw requestError("Promotional code is not active");
+  if(promo.expires_at && promo.expires_at<=now) throw requestError("Promotional code has expired");
+  const discount=promo.discount_type==="percent" ? Math.round(subtotal*promo.discount_value)/100 : promo.discount_value;
+  return {discount:Math.min(Math.round(discount*100)/100,subtotal),promotion:promo};
 }
 function createOrder(payload) {
-  if(!Array.isArray(payload.items) || !payload.items.length) throw new Error("At least one item is required");
-  const orderTypeText=String(payload.orderType||"dine-in").toLowerCase();
-  const isTakeout=orderTypeText==="takeout"||orderTypeText.includes("take");
+  if(!Array.isArray(payload.items) || !payload.items.length) throw requestError("At least one item is required");
+  const orderTypeText=String(payload.orderType||"").toLowerCase();
+  if(!["dine-in","takeout"].includes(orderTypeText)) throw requestError("Invalid order type");
+  const isTakeout=orderTypeText==="takeout";
+  const paymentMethod=String(payload.paymentMethod||"cash").toLowerCase();
+  if(!["cash","card"].includes(paymentMethod)) throw requestError("Invalid payment method");
+  if(paymentMethod==="card"&&(!stripe||!process.env.STRIPE_PUBLISHABLE_KEY)) throw requestError("Card payment is not available",503);
   let table=null;
   if(!isTakeout) {
-    table=validateTable(payload.tableNumber);
-    if(!table || !table.active) throw new Error("Invalid or inactive table");
+    table=validateTable(payload.tableNumber,payload.tableToken);
+    if(!table || !table.active) throw requestError("Invalid or inactive table");
   }
   db.exec("BEGIN");
   try {
     let subtotal=0;
-    const normalized=[];
+    const normalized=[],reserved=new Map();
     for(const item of payload.items) {
-      if(!Number.isInteger(item.quantity) || item.quantity<1) throw new Error("Invalid item quantity");
+      if(!item||typeof item!=="object"||Array.isArray(item)) throw requestError("Invalid order item");
+      if(!Number.isInteger(item.quantity) || item.quantity<1) throw requestError("Invalid item quantity");
       const product=db.prepare("SELECT id,name,price,available,stock FROM products WHERE id=?").get(item.productId);
-      if(!product) throw new Error("Product not found");
-      if(!product.available) throw new Error(product.name+" is unavailable");
-      if(product.stock<item.quantity) throw new Error(product.name+" is out of stock");
-      const size=item.sizeId ? db.prepare("SELECT name,price_adjustment FROM product_sizes WHERE id=? AND product_id=?").get(item.sizeId,product.id) : null;
+      if(!product) throw requestError("Product not found");
+      if(!product.available) throw requestError(product.name+" is unavailable");
+      const alreadyReserved=reserved.get(product.id)||0;
+      if(product.stock-alreadyReserved<item.quantity) throw requestError(product.name+" is out of stock");
+      reserved.set(product.id,alreadyReserved+item.quantity);
+      const hasSize=item.sizeId!==undefined&&item.sizeId!==null&&item.sizeId!=="";
+      const size=hasSize?db.prepare("SELECT name,price_adjustment FROM product_sizes WHERE id=? AND product_id=?").get(item.sizeId,product.id):null;
+      if(hasSize&&!size) throw requestError("Invalid product size");
       let unit=product.price+(size?.price_adjustment || 0);
       const addOns=[];
-      if(Array.isArray(item.addOnIds)) {
-        for(const addOnId of item.addOnIds) {
+      if(item.addOnIds!==undefined&&!Array.isArray(item.addOnIds)) throw requestError("Invalid product add-ons");
+      const addOnIds=item.addOnIds||[];
+      if(new Set(addOnIds.map(Number)).size!==addOnIds.length) throw requestError("Duplicate product add-on");
+      for(const addOnId of addOnIds) {
           const addOn=db.prepare("SELECT id,name,price FROM product_options WHERE id=? AND product_id=?").get(addOnId,product.id);
-          if(addOn) {unit += addOn.price; addOns.push({id:addOn.id,name:addOn.name,price:addOn.price});}
-        }
+          if(!addOn) throw requestError("Invalid product add-on");
+          unit += addOn.price;
+          addOns.push({id:addOn.id,name:addOn.name,price:addOn.price});
       }
-      subtotal += unit*item.quantity;
+      const requiredAddOns=db.prepare("SELECT id FROM product_options WHERE product_id=? AND required=1").all(product.id);
+      if(requiredAddOns.some(option=>!addOnIds.some(id=>Number(id)===option.id))) {
+        throw requestError("Select all required add-ons for "+product.name);
+      }
+      if(!Number.isFinite(unit)||unit<0) throw requestError("Invalid product customization price");
+      unit=Math.round(unit*100)/100;
+      subtotal = Math.round((subtotal+unit*item.quantity)*100)/100;
       normalized.push({productId:product.id,name:product.name,quantity:item.quantity,unitPrice:unit,
         customizations:JSON.stringify({size:size?.name||null,temperature:item.temperature||null,addOns}),
         specialInstructions:typeof item.specialInstructions==="string"?item.specialInstructions.slice(0,500):null});
       db.prepare("UPDATE products SET stock=stock-? WHERE id=?").run(item.quantity,product.id);
     }
     const promo=validatePromotion(payload.promoCode,subtotal);
-    const total=Math.max(0,subtotal-promo.discount);
+    const total=Math.round(Math.max(0,subtotal-promo.discount)*100)/100;
     const now=new Date().toISOString();
     let id;
-    do {id="BR-"+crypto.randomBytes(3).toString("hex").toUpperCase();} while(db.prepare("SELECT 1 FROM orders WHERE id=?").get(id));
+    do {id="BR-"+crypto.randomBytes(16).toString("hex").toUpperCase();} while(db.prepare("SELECT 1 FROM orders WHERE id=?").get(id));
     db.prepare(`INSERT INTO orders (id,table_id,order_type,service_type,status,payment_status,payment_method,
       subtotal,discount,total,notes,estimated_minutes,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id,table?.id||null,isTakeout?"takeout":"dine-in",
-      payload.serviceType||"counter", "pending","unpaid",payload.paymentMethod||"cash",
+      payload.serviceType||"counter", "pending","unpaid",paymentMethod,
       subtotal,promo.discount,total,typeof payload.notes==="string"?payload.notes.slice(0,1000):null,
       12,now,now);
     const itemInsert=db.prepare(`INSERT INTO order_items (order_id,product_id,name,quantity,unit_price,customizations,special_instructions)
@@ -199,13 +231,81 @@ function getOrder(id) {
   return {...row,items,history};
 }
 
+const statusTransitions={
+  pending:["accepted","rejected","cancelled"],
+  accepted:["preparing","rejected","cancelled"],
+  preparing:["ready"],
+  ready:["completed"],
+  completed:[],
+  rejected:[],
+  cancelled:[]
+};
+function changeOrderStatus(orderId,status,actorId,role,allowPaymentCancellation=false) {
+  const order=db.prepare("SELECT * FROM orders WHERE id=?").get(orderId);
+  if(!order) throw requestError("Order not found",404);
+  if(!statusTransitions[order.status]?.includes(status)) {
+    throw requestError(`Cannot change order from ${order.status} to ${status}`,409);
+  }
+  if(role==="kitchen"&&!["preparing","ready"].includes(status)) {
+    throw requestError("Kitchen staff can only update preparation status",403);
+  }
+  if(["rejected","cancelled"].includes(status)&&order.payment_status==="paid") {
+    throw requestError("A paid order cannot be rejected or cancelled",409);
+  }
+  if(["rejected","cancelled"].includes(status)&&order.payment_status==="pending"&&!allowPaymentCancellation) {
+    throw requestError("Cancel the pending payment before rejecting or cancelling this order",409);
+  }
+  const now=new Date().toISOString();
+  db.exec("BEGIN");
+  try {
+    if(["rejected","cancelled"].includes(status)) {
+      db.prepare(`UPDATE products SET stock=stock+(
+        SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE order_id=? AND product_id=products.id
+      ) WHERE id IN (SELECT product_id FROM order_items WHERE order_id=?)`).run(orderId,orderId);
+    }
+    db.prepare("UPDATE orders SET status=?,payment_status=?,updated_at=? WHERE id=?")
+      .run(status,status==="cancelled"?"failed":order.payment_status,now,orderId);
+    db.prepare("INSERT INTO order_status_history (order_id,status,changed_by,changed_at) VALUES (?,?,?,?)")
+      .run(orderId,status,actorId||null,now);
+    db.exec("COMMIT");
+  } catch(error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+  return getOrder(orderId);
+}
+
+async function cancelCustomerOrder(orderId) {
+  const order=db.prepare("SELECT * FROM orders WHERE id=?").get(orderId);
+  if(!order) throw requestError("Order not found",404);
+  if(order.status!=="pending") throw requestError("Only pending orders can be cancelled",409);
+  if(order.payment_status==="paid") throw requestError("A paid order cannot be cancelled",409);
+  const payment=db.prepare(`SELECT provider_reference FROM payments
+    WHERE order_id=? AND provider='stripe' AND provider_reference IS NOT NULL
+    ORDER BY id DESC LIMIT 1`).get(orderId);
+  if(payment) {
+    if(!stripe) throw requestError("Online payment cancellation is unavailable",503);
+    try {
+      const intent=await stripe.paymentIntents.retrieve(payment.provider_reference);
+      if(intent.status==="succeeded"||intent.status==="processing") {
+        throw requestError("Payment is still processing and cannot be cancelled yet",409);
+      }
+      if(intent.status!=="canceled") await stripe.paymentIntents.cancel(payment.provider_reference);
+    } catch(error) {
+      if(error.status) throw error;
+      throw requestError("The online payment could not be cancelled; please retry",409);
+    }
+  }
+  return changeOrderStatus(orderId,"cancelled",null,"customer",true);
+}
+
 const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,"http://localhost");
   const method=req.method;
   try {
     if(method==="GET"&&url.pathname==="/api/tables/validate") {
-      const table=validateTable(url.searchParams.get("number"));
-      return table ? sendJson(res,table.active?200:410,{valid:table.active,table}) : sendJson(res,404,{valid:false,error:"Table not found"});
+      const table=validateTable(url.searchParams.get("number"),url.searchParams.get("token"));
+      return table ? sendJson(res,table.active?200:410,{valid:Boolean(table.active),table}) : sendJson(res,404,{valid:false,error:"Table not found"});
     }
     if(method==="GET"&&url.pathname==="/api/categories") {
       return sendJson(res,200,db.prepare("SELECT * FROM categories ORDER BY sort_order,name").all());
@@ -221,11 +321,13 @@ const server=http.createServer(async(req,res)=>{
         options:db.prepare("SELECT * FROM product_options WHERE product_id=?").all(p.id)})));
     }
     if(method==="GET"&&url.pathname==="/api/promotions/validate") {
-      try {const result=validatePromotion(url.searchParams.get("code"),Number(url.searchParams.get("subtotal")||0));return sendJson(res,200,{valid:true,discount:result.discount,code:result.promotion.code});}
+      try {const result=validatePromotion(url.searchParams.get("code"),Number(url.searchParams.get("subtotal")||0));return sendJson(res,200,{valid:true,discount:result.discount,code:result.promotion?.code||null});}
       catch(e){return sendJson(res,400,{valid:false,error:e.message});}
     }
     if(method==="POST"&&url.pathname==="/api/orders") {
-      const order=createOrder(await readJson(req));
+      const body=await readJson(req);
+      if(!body||typeof body!=="object"||Array.isArray(body)) return sendJson(res,400,{error:"Invalid order details"});
+      const order=createOrder(body);
       return sendJson(res,201,order);
     }
     if(method==="GET"&&url.pathname==="/api/orders") {
@@ -234,18 +336,17 @@ const server=http.createServer(async(req,res)=>{
       return sendJson(res,200,rows.map(r=>({...r,items:db.prepare("SELECT * FROM order_items WHERE order_id=?").all(r.id)})));
     }
     const orderMatch=url.pathname.match(/^\/api\/orders\/([^/]+)$/);
+    const cancelMatch=url.pathname.match(/^\/api\/orders\/([^/]+)\/cancel$/);
+    if(method==="POST"&&cancelMatch) {
+      return sendJson(res,200,await cancelCustomerOrder(cancelMatch[1]));
+    }
     if(method==="GET"&&orderMatch) {
       const order=getOrder(orderMatch[1]); return order?sendJson(res,200,order):sendJson(res,404,{error:"Order not found"});
     }
     if(method==="PATCH"&&orderMatch) {
       const auth=requireAuth(req,res,['staff','admin','kitchen']); if(!auth)return;
       const body=await readJson(req);
-      const allowed=["pending","accepted","preparing","ready","completed","rejected"];
-      if(!allowed.includes(body.status)) return sendJson(res,400,{error:"Invalid status"});
-      const now=new Date().toISOString();
-      db.prepare("UPDATE orders SET status=?,updated_at=? WHERE id=?").run(body.status,now,orderMatch[1]);
-      db.prepare("INSERT INTO order_status_history (order_id,status,changed_by,changed_at) VALUES (?,?,?,?)").run(orderMatch[1],body.status,auth.user_id,now);
-      return sendJson(res,200,getOrder(orderMatch[1]));
+      return sendJson(res,200,changeOrderStatus(orderMatch[1],body.status,auth.user_id,auth.role));
     }
     if(method==="POST"&&url.pathname==="/api/auth/login") {
       const body=await readJson(req);
@@ -256,16 +357,27 @@ const server=http.createServer(async(req,res)=>{
       return sendJson(res,200,{token,user:{id:user.id,name:user.name,email:user.email,role:user.role}});
     }
     if(method==="GET"&&url.pathname==="/api/payment-methods") {
-      return sendJson(res,200,{cash:true,card:Boolean(stripe),digitalWallet:Boolean(stripe)});
+      const card=Boolean(stripe&&process.env.STRIPE_PUBLISHABLE_KEY);
+      return sendJson(res,200,{cash:true,card,digitalWallet:card,publishableKey:card?process.env.STRIPE_PUBLISHABLE_KEY:null});
     }
     if(method==="POST"&&url.pathname==="/api/payments/create") {
       const body=await readJson(req), order=getOrder(body.orderId);
       if(!order) return sendJson(res,404,{error:"Order not found"});
-      if(!stripe) return sendJson(res,503,{error:"Stripe sandbox is not configured"});
+      if(!stripe||!process.env.STRIPE_PUBLISHABLE_KEY) return sendJson(res,503,{error:"Stripe sandbox is not configured"});
+      if(order.status!=="pending"||order.payment_status==="paid"||order.payment_method!=="card") {
+        return sendJson(res,409,{error:"This order is not awaiting card payment"});
+      }
       const intent=await stripe.paymentIntents.create({amount:Math.round(order.total*100),currency:"php",
-        automatic_payment_methods:{enabled:true},metadata:{orderId:order.id}});
-      db.prepare("INSERT INTO payments (order_id,provider,provider_reference,amount,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?)")
-        .run(order.id,"stripe",intent.id,order.total,"requires_confirmation",new Date().toISOString(),new Date().toISOString());
+        automatic_payment_methods:{enabled:true},metadata:{orderId:order.id}},{idempotencyKey:`order-${order.id}`});
+      const now=new Date().toISOString();
+      const existingPayment=db.prepare("SELECT id FROM payments WHERE provider_reference=?").get(intent.id);
+      if(existingPayment) {
+        db.prepare("UPDATE payments SET status=?,updated_at=? WHERE id=?").run(intent.status,now,existingPayment.id);
+      } else {
+        db.prepare(`INSERT INTO payments (order_id,provider,provider_reference,amount,status,created_at,updated_at)
+          VALUES (?,?,?,?,?,?,?)`).run(order.id,"stripe",intent.id,order.total,intent.status,now,now);
+      }
+      db.prepare("UPDATE orders SET payment_status='pending',payment_method='stripe',updated_at=? WHERE id=?").run(now,order.id);
       return sendJson(res,200,{clientSecret:intent.client_secret});
     }
     if(method==="POST"&&url.pathname==="/api/payments/webhook") {
@@ -278,17 +390,40 @@ const server=http.createServer(async(req,res)=>{
       catch(error){return sendJson(res,400,{error:"Invalid webhook signature"});}
       if(event.type==="payment_intent.succeeded") {
         const intent=event.data.object, orderId=intent.metadata?.orderId;
-        if(orderId) {
-          const now=new Date().toISOString();
-          db.prepare("UPDATE payments SET status='paid',raw_response=?,updated_at=? WHERE provider_reference=?").run(JSON.stringify(intent),now,intent.id);
-          db.prepare("UPDATE orders SET payment_status='paid',payment_method='stripe',updated_at=? WHERE id=?").run(now,orderId);
+        const payment=db.prepare("SELECT * FROM payments WHERE provider_reference=? AND provider='stripe'").get(intent.id);
+        const order=orderId&&getOrder(orderId);
+        if(!payment||payment.order_id!==orderId||!order) return sendJson(res,400,{error:"Payment does not match an order"});
+        if(intent.currency!=="php"||intent.amount_received!==Math.round(order.total*100)) {
+          return sendJson(res,400,{error:"Payment amount does not match the order"});
+        }
+        const now=new Date().toISOString();
+        db.exec("BEGIN");
+        try {
+          db.prepare("UPDATE payments SET status='paid',raw_response=?,updated_at=? WHERE provider_reference=?")
+            .run(JSON.stringify(intent),now,intent.id);
+          db.prepare("UPDATE orders SET payment_status='paid',payment_method='stripe',updated_at=? WHERE id=?")
+            .run(now,orderId);
+          db.exec("COMMIT");
+        } catch(error) {
+          db.exec("ROLLBACK");
+          throw error;
         }
       }
-      if(event.type==="payment_intent.payment_failed") {
+      if(event.type==="payment_intent.payment_failed"||event.type==="payment_intent.canceled") {
         const intent=event.data.object, orderId=intent.metadata?.orderId;
-        if(orderId) {
-          const now=new Date().toISOString();
-          db.prepare("UPDATE payments SET status='failed',raw_response=?,updated_at=? WHERE provider_reference=?").run(JSON.stringify(intent),now,intent.id);
+        const payment=db.prepare("SELECT order_id FROM payments WHERE provider_reference=? AND provider='stripe'").get(intent.id);
+        if(!payment||payment.order_id!==orderId) return sendJson(res,400,{error:"Payment does not match an order"});
+        const now=new Date().toISOString();
+        db.exec("BEGIN");
+        try {
+          db.prepare("UPDATE payments SET status='failed',raw_response=?,updated_at=? WHERE provider_reference=?")
+            .run(JSON.stringify(intent),now,intent.id);
+          db.prepare("UPDATE orders SET payment_status='failed',updated_at=? WHERE id=? AND payment_status!='paid'")
+            .run(now,orderId);
+          db.exec("COMMIT");
+        } catch(error) {
+          db.exec("ROLLBACK");
+          throw error;
         }
       }
       return sendJson(res,200,{received:true});
@@ -307,16 +442,23 @@ const server=http.createServer(async(req,res)=>{
     if(method==="POST"&&url.pathname==="/api/admin/tables") {
       const auth=requireAuth(req,res,['admin']); if(!auth)return;
       const body=await readJson(req);
-      if(!body.tableNumber?.trim()) return sendJson(res,400,{error:"Table number is required"});
-      db.prepare("INSERT INTO tables (table_number,name,active) VALUES (?,?,?)").run(body.tableNumber.trim(),body.name||"",body.active===false?0:1);
+      if(typeof body.tableNumber!=="string"||!body.tableNumber.trim()) return sendJson(res,400,{error:"Table number is required"});
+      if(db.prepare("SELECT 1 FROM tables WHERE table_number=?").get(body.tableNumber.trim())) {
+        return sendJson(res,409,{error:"A table with that number already exists"});
+      }
+      db.prepare("INSERT INTO tables (table_number,name,active,qr_token) VALUES (?,?,?,?)")
+        .run(body.tableNumber.trim(),body.name||"",body.active===false?0:1,crypto.randomUUID());
       return sendJson(res,201,db.prepare("SELECT * FROM tables WHERE table_number=?").get(body.tableNumber.trim()));
     }
     if(method==="POST"&&url.pathname=== "/api/admin/products") {
       const auth=requireAuth(req,res,['admin','staff']); if(!auth)return;
       const body=await readJson(req), cat=db.prepare("SELECT id FROM categories WHERE name=?").get(body.category);
-      if(!cat||!body.name||!Number.isFinite(Number(body.price))) return sendJson(res,400,{error:"Valid category, name and price are required"});
+      if(!cat||!String(body.name||"").trim()||!Number.isFinite(Number(body.price))||Number(body.price)<0
+        ||!Number.isInteger(Number(body.stock||0))||Number(body.stock||0)<0) {
+        return sendJson(res,400,{error:"Valid category, name, non-negative price and stock are required"});
+      }
       const info=db.prepare("INSERT INTO products (name,description,category_id,price,image_url,available,featured,stock) VALUES (?,?,?,?,?,?,?,?)")
-        .run(body.name,body.description||"",cat.id,Number(body.price),body.imageUrl||"",body.available===false?0:1,body.featured?1:0,Number(body.stock||0));
+        .run(String(body.name).trim(),body.description||"",cat.id,Number(body.price),body.imageUrl||"",body.available===false?0:1,body.featured?1:0,Number(body.stock||0));
       return sendJson(res,201,db.prepare("SELECT * FROM products WHERE id=?").get(Number(info.lastInsertRowid)));
     }
     const productMatch=url.pathname.match(/^\/api\/admin\/products\/(\d+)$/);
@@ -325,8 +467,16 @@ const server=http.createServer(async(req,res)=>{
       const body=await readJson(req), existing=db.prepare("SELECT * FROM products WHERE id=?").get(Number(productMatch[1]));
       if(!existing) return sendJson(res,404,{error:"Product not found"});
       const cat=body.category ? db.prepare("SELECT id FROM categories WHERE name=?").get(body.category) : null;
+      if(body.category&&!cat) return sendJson(res,400,{error:"Category not found"});
+      if(body.name!==undefined&&(!String(body.name).trim())) return sendJson(res,400,{error:"Product name is required"});
+      if(body.price!==undefined&&(!Number.isFinite(Number(body.price))||Number(body.price)<0)) {
+        return sendJson(res,400,{error:"Price must be a non-negative number"});
+      }
+      if(body.stock!==undefined&&(!Number.isInteger(Number(body.stock))||Number(body.stock)<0)) {
+        return sendJson(res,400,{error:"Stock must be a non-negative integer"});
+      }
       db.prepare(`UPDATE products SET name=?,description=?,category_id=?,price=?,image_url=?,available=?,featured=?,stock=? WHERE id=?`).run(
-        body.name??existing.name,body.description??existing.description,cat?.id??existing.category_id,
+        String(body.name??existing.name).trim(),body.description??existing.description,cat?.id??existing.category_id,
         Number.isFinite(Number(body.price))?Number(body.price):existing.price,body.imageUrl??existing.image_url,
         body.available===undefined?existing.available:(body.available?1:0),body.featured===undefined?existing.featured:(body.featured?1:0),
         Number.isFinite(Number(body.stock))?Number(body.stock):existing.stock,existing.id);
@@ -334,7 +484,7 @@ const server=http.createServer(async(req,res)=>{
     }
     if(method==="DELETE"&&productMatch) {
       const auth=requireAuth(req,res,['admin']); if(!auth)return;
-      const result=db.prepare("DELETE FROM products WHERE id=?").run(Number(productMatch[1]));
+      const result=db.prepare("UPDATE products SET available=0,stock=0 WHERE id=?").run(Number(productMatch[1]));
       return result.changes?sendJson(res,200,{deleted:true}):sendJson(res,404,{error:"Product not found"});
     }
     const tableMatch=url.pathname.match(/^\/api\/admin\/tables\/(\d+)$/);
@@ -342,8 +492,14 @@ const server=http.createServer(async(req,res)=>{
       const auth=requireAuth(req,res,['admin','staff']); if(!auth)return;
       const body=await readJson(req), existing=db.prepare("SELECT * FROM tables WHERE id=?").get(Number(tableMatch[1]));
       if(!existing) return sendJson(res,404,{error:"Table not found"});
+      if(body.tableNumber!==undefined&&typeof body.tableNumber!=="string") return sendJson(res,400,{error:"Table number must be text"});
+      if(body.tableNumber!==undefined&&!body.tableNumber.trim()) return sendJson(res,400,{error:"Table number is required"});
+      const nextNumber=body.tableNumber?.trim()||existing.table_number;
+      if(db.prepare("SELECT 1 FROM tables WHERE table_number=? AND id<>?").get(nextNumber,existing.id)) {
+        return sendJson(res,409,{error:"A table with that number already exists"});
+      }
       db.prepare("UPDATE tables SET table_number=?,name=?,active=? WHERE id=?").run(
-        body.tableNumber?.trim()||existing.table_number,body.name??existing.name,
+        nextNumber,body.name??existing.name,
         body.active===undefined?existing.active:(body.active?1:0),existing.id);
       return sendJson(res,200,db.prepare("SELECT * FROM tables WHERE id=?").get(existing.id));
     }
@@ -354,18 +510,33 @@ const server=http.createServer(async(req,res)=>{
     if(method==="POST"&&url.pathname==="/api/admin/promotions") {
       const auth=requireAuth(req,res,['admin']); if(!auth)return;
       const body=await readJson(req);
-      if(!body.code?.trim()||!["percent","fixed"].includes(body.discountType)||!Number.isFinite(Number(body.discountValue)))
+      const code=typeof body.code==="string"?body.code.trim().toUpperCase():"";
+      const value=Number(body.discountValue);
+      if(!/^[A-Z0-9_-]{1,32}$/.test(code)||!["percent","fixed"].includes(body.discountType)
+        ||!Number.isFinite(value)||value<0||(body.discountType==="percent"&&value>100)) {
         return sendJson(res,400,{error:"Valid code, discount type and value are required"});
+      }
+      if(db.prepare("SELECT 1 FROM promotions WHERE code=?").get(code)) return sendJson(res,409,{error:"Promotion code already exists"});
+      const startsAt=body.startsAt?Date.parse(body.startsAt):null,expiresAt=body.expiresAt?Date.parse(body.expiresAt):null;
+      if((body.startsAt&&(!Number.isFinite(startsAt)||Number.isNaN(startsAt)))
+        ||(body.expiresAt&&(!Number.isFinite(expiresAt)||Number.isNaN(expiresAt)))
+        ||(expiresAt!==null&&expiresAt<=Date.now())
+        ||(startsAt!==null&&expiresAt!==null&&startsAt>=expiresAt)) {
+        return sendJson(res,400,{error:"Promotion dates must be valid and expiration must follow the start date"});
+      }
       db.prepare(`INSERT INTO promotions (code,description,discount_type,discount_value,starts_at,expires_at,active)
-        VALUES (?,?,?,?,?,?,?)`).run(body.code.trim().toUpper(),body.description||"",body.discountType,Number(body.discountValue),
-        body.startsAt||null,body.expiresAt||null,body.active===false?0:1);
-      return sendJson(res,201,db.prepare("SELECT * FROM promotions WHERE code=?").get(body.code.trim().toUpper()));
+        VALUES (?,?,?,?,?,?,?)`).run(code,body.description||"",body.discountType,value,
+        body.startsAt?new Date(startsAt).toISOString():null,body.expiresAt?new Date(expiresAt).toISOString():null,body.active===false?0:1);
+      return sendJson(res,201,db.prepare("SELECT * FROM promotions WHERE code=?").get(code));
     }
     if(method==="GET"&&url.pathname==="/api/admin/qr") {
       const auth=requireAuth(req,res,['admin','staff']); if(!auth)return;
       const baseUrl=url.searchParams.get("baseUrl")||"http://127.0.0.1:4173";
       const tables=db.prepare("SELECT * FROM tables WHERE active=1").all();
-      const qr=await Promise.all(tables.map(async t=>({table:t.table_number,dataUrl:await QRCode.toDataURL(`${baseUrl}/?table=${encodeURIComponent(t.table_number)}`,{width:300,margin:1})})));
+      const qr=await Promise.all(tables.map(async t=>({
+        table:t.table_number,
+        dataUrl:await QRCode.toDataURL(`${baseUrl}/?table=${encodeURIComponent(t.table_number)}&token=${encodeURIComponent(t.qr_token)}`,{width:300,margin:1})
+      })));
       return sendJson(res,200,qr);
     }
 
@@ -376,7 +547,9 @@ const server=http.createServer(async(req,res)=>{
     res.writeHead(200,{"Content-Type":types[ext]||"application/octet-stream"});
     fs.createReadStream(filePath).pipe(res);
   } catch(error) {
-    sendJson(res,400,{error:error.message||"Request failed"});
+    const status=error.status||500;
+    if(status>=500) console.error("Request failed",error);
+    sendJson(res,status,{error:error.message||"Request failed"});
   }
 });
 

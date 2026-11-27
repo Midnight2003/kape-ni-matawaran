@@ -10,6 +10,13 @@
 - [x] Implement admin product, table and promotion APIs
 - [x] Implement admin and operations interface
 - [x] Implement QR code generation
+- [x] Require exact table QR tokens and reject inactive/invalid dine-in scans
+- [x] Enforce required add-ons, valid sizes, stock limits and server-side customization pricing
+- [x] Enforce legal order status transitions and restore stock for local rejections/cancellations
+- [x] Cancel unpaid online orders safely before allowing checkout changes
+- [x] Revalidate promotions when cart contents change
+- [x] Support editing cart customizations and displaying kitchen order details
+- [x] Add product/table editing, downloadable QR links and role-aware staff navigation
 - [x] Add Stripe sandbox PaymentIntent and webhook foundation
 - [x] Test invalid-table order rejection
 - [x] Test promotional code validation
@@ -20,7 +27,7 @@
 - [ ] Run Stripe sandbox payment flow with configured test keys and webhook
 - [ ] Add product image upload storage
 - [ ] Add dedicated kitchen-only navigation view
-- [ ] Add automated API integration test suite
+- [x] Add focused isolated API workflow tests for QR, customization, status transitions and cancellation
 - [x] Add Vercel serverless API backed by Supabase Postgres and Auth
 - [x] Add transactional production schema, server-side role checks and Stripe webhook verification
 - [x] Document Vercel deployment and environment configuration
