@@ -11,16 +11,22 @@ QR-based café ordering application with a responsive customer menu, staff conso
 
 ### 1. Prepare Supabase
 
-Use an active Supabase project. Apply the committed migration from the repository root:
+The dedicated production project is already created and migrated:
+
+- Project ref: `sbxlxjjoesedqhwrehqc`
+- Region: Singapore (`ap-southeast-1`)
+- Project URL: `https://sbxlxjjoesedqhwrehqc.supabase.co`
+
+Both committed migrations are applied. To link the repository and verify migration history:
 
 ```powershell
-npm install
 npx supabase login
-npx supabase link --project-ref YOUR_PROJECT_REF
+npx supabase link --project-ref sbxlxjjoesedqhwrehqc
+npx supabase migration list
 npx supabase db push
 ```
 
-The migration creates the schema, role records, RLS restrictions, and transactional order/payment functions. It does not insert café products or tables; add real menu inventory, active tables, and promotion data through staff workflows or the Supabase dashboard. Disable public signups in Supabase Auth. Create staff users through Auth, then assign a role in the SQL editor using the Auth user's UUID:
+The migrations create the schema, role records, RLS restrictions, indexes, and transactional order/payment functions. They do not insert café products or tables; add real menu inventory, active tables, and promotion data through staff workflows or the Supabase dashboard. Disable public signups in Supabase Auth. Create staff users through Auth, then assign a role in the SQL editor using the Auth user's UUID:
 
 ```sql
 insert into public.staff_profiles (user_id, role_id, display_name)

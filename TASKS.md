@@ -17,13 +17,14 @@
 - [x] Replace wireframe customer page with a real responsive ordering interface
 - [x] Verify database-backed cart, checkout, confirmation and tracking workflows
 - [x] Verify staff authentication and dashboard
-- [ ] Complete Stripe hosted payment confirmation UI with configured sandbox credentials
+- [ ] Run Stripe sandbox payment flow with configured test keys and webhook
 - [ ] Add product image upload storage
 - [ ] Add dedicated kitchen-only navigation view
 - [ ] Add automated API integration test suite
 - [x] Add Vercel serverless API backed by Supabase Postgres and Auth
 - [x] Add transactional production schema, server-side role checks and Stripe webhook verification
 - [x] Document Vercel deployment and environment configuration
-- [ ] Validate Supabase migration locally and smoke-test Vercel rewrite/function routing
-- [ ] Select and activate a Supabase production project; deploy migration and provision real menu/table data
+- [x] Create dedicated Supabase project and apply/verify production schema migrations
+- [ ] Authenticate/link the Vercel project and smoke-test rewrite/function routing
+- [ ] Disable public Auth signups; provision the initial staff account and real menu/table/promotion data
 - [ ] Configure Vercel project variables and run production-like customer, staff and payment tests
