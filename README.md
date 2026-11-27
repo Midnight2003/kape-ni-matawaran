@@ -39,7 +39,7 @@ Use `staff` or `kitchen` in place of `admin` for the other roles. Never grant a 
 
 ### 2. Configure Vercel
 
-The Vercel project `kape-ni-matawaran` is linked to `Midnight2003/kape-ni-matawaran` at the repository root. `vercel.json` selects the **Other** framework preset so the local SQLite server is not treated as a production entrypoint; no build command or output directory is required. Vercel serves the static HTML files and deploys `api/index.mjs` as a Node.js function. `/api/*` requests are forwarded to that shared handler. Local Vercel tests pass for static serving and the rewrite; no live deployment has been made yet.
+The Vercel project `kape-ni-matawaran` is linked to `Midnight2003/kape-ni-matawaran` at the repository root. `vercel.json` selects the **Other** framework preset so the local SQLite server is not treated as a production entrypoint; no build command or output directory is required. Vercel serves the static HTML files and deploys `api/index.mjs` as a Node.js function. `/api/*` requests are forwarded to that shared handler. A production deployment is ready at `https://kape-ni-matawaran.vercel.app`, but Vercel SSO protection currently blocks public access and the API remains unready until `SUPABASE_SECRET_KEY` is configured. Do not remove protection until the backend environment and launch data are ready.
 
 Set these project environment variables for Preview and Production:
 

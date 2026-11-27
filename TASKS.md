@@ -28,7 +28,8 @@
 - [x] Link Vercel project to GitHub repository
 - [x] Configure public Supabase URL and publishable key for Production and Development
 - [x] Verify Vercel static serving and `/api/*` rewrite locally
-- [ ] Add server-only Supabase and Stripe secrets; configure Preview environment if needed
-- [ ] Deploy and verify live health, customer, staff and payment routes
+- [x] Trigger and verify an initial protected Vercel Production deployment
+- [ ] Add the server-only Supabase key and optional Stripe sandbox secrets; configure Preview if needed
+- [ ] Disable Vercel SSO protection after backend setup; verify public production health
 - [ ] Disable public Auth signups; provision the initial staff account and real menu/table/promotion data
 - [ ] Run production-like customer, staff and Stripe sandbox tests
