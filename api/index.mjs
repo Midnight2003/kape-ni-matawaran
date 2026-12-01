@@ -218,10 +218,69 @@ async function handle(request) {
 
   if (route === "orders" && method === "GET") {
     const { service: staffService } = await requireStaff(request, ["staff", "admin", "kitchen"]);
-    const { data: orders, error } = await staffService.from("orders")
-      .select("*,tables(table_number),order_items(*)").order("created_at", { ascending: false });
+    let query = staffService.from("orders")
+      .select("*,tables(table_number),order_items(*)");
+    
+    const statusFilter = url.searchParams.get("status");
+    const tableFilter = url.searchParams.get("table");
+    const paymentFilter = url.searchParams.get("payment_status");
+    const searchQuery = url.searchParams.get("search");
+    
+    if (statusFilter) query = query.eq("status", statusFilter);
+    if (tableFilter) query = query.eq("tables.table_number", tableFilter);
+    if (paymentFilter) query = query.eq("payment_status", paymentFilter);
+    if (searchQuery) {
+      const sanitized = searchQuery.trim().slice(0, 50);
+      query = query.or(`order_number.ilike.%${sanitized}%,notes.ilike.%${sanitized}%`);
+    }
+    
+    query = query.order("created_at", { ascending: false });
+    const { data: orders, error } = await query;
     assertNoError(error);
     return json(orders.map(order => ({ ...order, table_number: order.tables?.table_number || null })));
+  }
+
+  if (route === "orders/bulk-accept" && method === "POST") {
+    const { service: staffService, user, role } = await requireStaff(request, ["staff", "admin", "kitchen"]);
+    if (role === "kitchen") return json({ error: "Kitchen staff cannot accept orders" }, 403);
+    
+    const orderIds = body.orderIds || [];
+    if (!Array.isArray(orderIds) || orderIds.length === 0 || orderIds.length > 50) {
+      return json({ error: "Provide 1 to 50 order IDs" }, 400);
+    }
+    
+    const results = { accepted: [], failed: [] };
+    for (const orderId of orderIds) {
+      try {
+        const { data: order, error: fetchError } = await staffService.from("orders")
+          .select("id,status,payment_status").eq("id", orderId).maybeSingle();
+        assertNoError(fetchError);
+        
+        if (!order) {
+          results.failed.push({ orderId, reason: "Order not found" });
+          continue;
+        }
+        
+        if (order.status !== "pending") {
+          results.failed.push({ orderId, reason: `Order is ${order.status}` });
+          continue;
+        }
+        
+        const { error } = await staffService.rpc("set_order_status", {
+          p_order_id: orderId, p_status: "accepted", p_actor: user.id,
+        });
+        
+        if (error) {
+          results.failed.push({ orderId, reason: error.message });
+        } else {
+          results.accepted.push(orderId);
+        }
+      } catch (error) {
+        results.failed.push({ orderId, reason: error.message });
+      }
+    }
+    
+    return json(results);
   }
 
   const orderMatch = route.match(/^orders\/([0-9a-f-]{36})$/i);
@@ -514,12 +573,27 @@ async function handle(request) {
 
   if (route === "admin/qr" && method === "GET") {
     const { service: staffService } = await requireStaff(request, ["admin", "staff"]);
-    const { data: tables, error } = await staffService.from("tables").select("table_number,qr_token").eq("active", true);
-    assertNoError(error);
+    const tableNumber = url.searchParams.get("tableNumber");
     const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
     const protocol = request.headers.get("x-forwarded-proto") || "https";
     if (!host) throw new Error("Cannot determine public application URL");
     const baseUrl = `${protocol}://${host}`;
+    
+    if (tableNumber) {
+      const { data: table, error } = await staffService.from("tables")
+        .select("table_number,qr_token,name").eq("table_number", tableNumber).maybeSingle();
+      assertNoError(error);
+      if (!table) return json({ error: "Table not found" }, 404);
+      const target = `${baseUrl}/?table=${encodeURIComponent(table.table_number)}&token=${encodeURIComponent(table.qr_token)}`;
+      return json({
+        table: table.table_number,
+        name: table.name,
+        dataUrl: await QRCode.toDataURL(target, { width: 300, margin: 1 })
+      });
+    }
+    
+    const { data: tables, error } = await staffService.from("tables").select("table_number,qr_token").eq("active", true);
+    assertNoError(error);
     const codes = await Promise.all(tables.map(async table => {
       const target = `${baseUrl}/?table=${encodeURIComponent(table.table_number)}&token=${encodeURIComponent(table.qr_token)}`;
       return { table: table.table_number, dataUrl: await QRCode.toDataURL(target, { width: 300, margin: 1 }) };

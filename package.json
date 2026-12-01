@@ -8,7 +8,9 @@
   "scripts": {
     "start": "node local-server.cjs",
     "dev": "node local-server.cjs",
-    "test": "node --test"
+    "test": "node --test",
+    "setup:supabase": "node setup-supabase.cjs",
+    "validate:supabase": "node validate-supabase.cjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
