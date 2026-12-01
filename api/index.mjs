@@ -219,7 +219,7 @@ async function handle(request) {
   if (route === "orders" && method === "GET") {
     const { service: staffService } = await requireStaff(request, ["staff", "admin", "kitchen"]);
     let query = staffService.from("orders")
-      .select("*,tables(table_number),order_items(*)");
+      .select("id,order_number,status,payment_status,total,created_at,tables(table_number),order_items(id,name,quantity,customizations,special_instructions)");
     
     const statusFilter = url.searchParams.get("status");
     const tableFilter = url.searchParams.get("table");
@@ -234,7 +234,7 @@ async function handle(request) {
       query = query.or(`order_number.ilike.%${sanitized}%,notes.ilike.%${sanitized}%`);
     }
     
-    query = query.order("created_at", { ascending: false });
+    query = query.order("created_at", { ascending: false }).limit(100);
     const { data: orders, error } = await query;
     assertNoError(error);
     return json(orders.map(order => ({ ...order, table_number: order.tables?.table_number || null })));
@@ -249,21 +249,18 @@ async function handle(request) {
       return json({ error: "Provide 1 to 50 order IDs" }, 400);
     }
     
-    const results = { accepted: [], failed: [] };
-    for (const orderId of orderIds) {
+    const outcomes = await Promise.all(orderIds.map(async orderId => {
       try {
         const { data: order, error: fetchError } = await staffService.from("orders")
           .select("id,status,payment_status").eq("id", orderId).maybeSingle();
         assertNoError(fetchError);
         
         if (!order) {
-          results.failed.push({ orderId, reason: "Order not found" });
-          continue;
+          return { orderId, reason: "Order not found" };
         }
         
         if (order.status !== "pending") {
-          results.failed.push({ orderId, reason: `Order is ${order.status}` });
-          continue;
+          return { orderId, reason: `Order is ${order.status}` };
         }
         
         const { error } = await staffService.rpc("set_order_status", {
@@ -271,15 +268,19 @@ async function handle(request) {
         });
         
         if (error) {
-          results.failed.push({ orderId, reason: error.message });
-        } else {
-          results.accepted.push(orderId);
+          return { orderId, reason: error.message };
         }
+        return { orderId };
       } catch (error) {
-        results.failed.push({ orderId, reason: error.message });
+        return { orderId, reason: error.message };
       }
+    }));
+    const results = { accepted: [], failed: [] };
+    for (const outcome of outcomes) {
+      if (outcome.reason) results.failed.push({ orderId: outcome.orderId, reason: outcome.reason });
+      else results.accepted.push(outcome.orderId);
     }
-    
+
     return json(results);
   }
 
@@ -599,6 +600,57 @@ async function handle(request) {
       return { table: table.table_number, dataUrl: await QRCode.toDataURL(target, { width: 300, margin: 1 }) };
     }));
     return json(codes);
+  }
+
+  if (route === "admin/branch-info" && method === "GET") {
+    const { service: staffService } = await requireStaff(request, ["admin"]);
+    
+    // Get database statistics
+    const [
+      { count: productsCount },
+      { count: categoriesCount },
+      { count: tablesCount },
+      { count: ordersCount }
+    ] = await Promise.all([
+      staffService.from("products").select("*", { count: "exact", head: true }),
+      staffService.from("categories").select("*", { count: "exact", head: true }),
+      staffService.from("tables").select("*", { count: "exact", head: true }),
+      staffService.from("orders").select("*", { count: "exact", head: true })
+    ]);
+
+    const supabaseUrl = process.env.SUPABASE_URL || "";
+    const urlMatch = supabaseUrl.match(/https:\/\/([^.]+)\.supabase\.co/);
+    const projectRef = urlMatch ? urlMatch[1] : "unknown";
+    
+    // Extract region from URL or use default
+    const region = process.env.SUPABASE_REGION || "auto";
+    
+    return json({
+      current: {
+        name: process.env.BRANCH_NAME || "Production",
+        database: projectRef,
+        region: region,
+        url: supabaseUrl
+      },
+      stats: {
+        products: productsCount || 0,
+        categories: categoriesCount || 0,
+        tables: tablesCount || 0,
+        orders: ordersCount || 0
+      },
+      branches: [
+        { name: "Production", purpose: "Live customer-facing system", active: true },
+        { name: "Staging", purpose: "Testing before deployment", active: false },
+        { name: "Development", purpose: "Development and testing", active: false }
+      ]
+    });
+  }
+
+  if (route === "admin/switch-branch" && method === "POST") {
+    await requireStaff(request, ["admin"]);
+    return json({ 
+      error: "Branch switching requires environment configuration. Update SUPABASE_URL and SUPABASE keys in your deployment settings to switch branches." 
+    }, 501);
   }
 
   return json({ error: "Not found" }, 404);

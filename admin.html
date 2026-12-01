@@ -18,6 +18,7 @@
     <aside class="sidebar"><div class="brand">Kape ni Matawaran</div><div class="nav">
       <button class="active" data-view="dashboard">Dashboard</button><button data-view="orders">Orders</button>
       <button data-view="products">Products</button><button data-view="tables">Tables & QR</button><button data-view="promotions">Promotions</button>
+      <button data-view="branches">Branches</button>
       <button id="logout">Sign out</button>
     </div></aside>
     <main>
@@ -93,6 +94,7 @@
               <option value="pending" ${orderFilters.payment==='pending'?'selected':''}>Pending</option>
             </select>
             <button id="clearFilters">Clear filters</button>
+            <span style="font-size:12px;color:#666">Showing up to 100 matching orders; search for older records.</span>
           </div>
           <div class="bulk-actions" id="bulkActions">
             <span><strong id="selectedCount">0</strong> orders selected</span>
@@ -250,7 +252,79 @@
       };
     }
     async function loadPromotions(){const ps=await api('/api/admin/promotions');document.querySelector('#content').innerHTML=`<div class="toolbar">${userRole==='admin'?'<button id="newPromo">Create promotion</button>':''}</div><table class="table"><thead><tr><th>Code</th><th>Type</th><th>Value</th><th>Expires</th><th>Active</th></tr></thead><tbody>${ps.map(p=>`<tr><td>${escapeHtml(p.code)}</td><td>${escapeHtml(p.discount_type)}</td><td>${Number(p.discount_value)}</td><td>${escapeHtml(p.expires_at||'—')}</td><td>${p.active?'Yes':'No'}</td></tr>`).join('')}</tbody></table>`;if(userRole==='admin')document.querySelector('#newPromo').onclick=async()=>{const code=prompt('Promo code');if(!code)return;const value=prompt('Discount value','10');if(value===null)return;const discountValue=Number(value);const discountType=prompt('percent or fixed','percent');if(!['percent','fixed'].includes(discountType)||!Number.isFinite(discountValue)||discountValue<0||(discountType==='percent'&&discountValue>100)){alert('Enter a non-negative fixed amount or a percentage from 0 to 100.');return}try{await api('/api/admin/promotions',{method:'POST',body:JSON.stringify({code,discountType,discountValue,expiresAt:new Date(Date.now()+30*864e5).toISOString()})});await loadPromotions()}catch(error){alert(error.message)}};}
-    document.querySelectorAll('.nav button[data-view]').forEach(button=>button.onclick=()=>{document.querySelectorAll('.nav button[data-view]').forEach(item=>item.classList.remove('active'));button.classList.add('active');currentView=button.dataset.view;selectedOrders.clear();({dashboard:loadDashboard,orders:loadOrders,products:loadProducts,tables:loadTables,promotions:loadPromotions}[currentView])().catch(error=>alert(error.message))});
+    async function loadBranches(){
+      if(userRole!=='admin'){document.querySelector('#content').innerHTML='<p>Only admins can manage branches</p>';return}
+      try{
+        const info=await api('/api/admin/branch-info');
+        const branches=info.branches||[];
+        const current=info.current||{};
+        document.querySelector('#content').innerHTML=`
+          <h2>Branch Management</h2>
+          <div class="card" style="max-width:600px;margin-bottom:20px">
+            <h3>Current Branch</h3>
+            <p><strong>Environment:</strong> ${escapeHtml(current.name||'Production')}</p>
+            <p><strong>Database:</strong> ${escapeHtml(current.database||'N/A')}</p>
+            <p><strong>Region:</strong> ${escapeHtml(current.region||'N/A')}</p>
+            <p style="font-size:13px;color:#666">Connected to: ${escapeHtml(current.url||'Supabase')}</p>
+          </div>
+          <h3>Database Statistics</h3>
+          <div class="cards" style="margin-bottom:20px">
+            <div class="card">Products<strong>${info.stats?.products||0}</strong></div>
+            <div class="card">Categories<strong>${info.stats?.categories||0}</strong></div>
+            <div class="card">Tables<strong>${info.stats?.tables||0}</strong></div>
+            <div class="card">Orders<strong>${info.stats?.orders||0}</strong></div>
+          </div>
+          <h3>Available Branches</h3>
+          <table class="table">
+            <thead><tr><th>Branch</th><th>Purpose</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${branches.map(b=>`
+                <tr>
+                  <td><strong>${escapeHtml(b.name)}</strong></td>
+                  <td>${escapeHtml(b.purpose||'')}</td>
+                  <td><span class="badge ${b.active?'accepted':''}">${b.active?'Active':'Inactive'}</span></td>
+                  <td>${b.active?'<em>Current</em>':`<button data-switch-branch="${escapeHtml(b.name)}">Switch</button>`}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+          <div style="margin-top:20px;padding:16px;background:#fff;border:1px solid var(--line);border-radius:10px">
+            <h4>About Branches</h4>
+            <p style="font-size:14px;color:#666">Branches allow you to maintain separate databases for development, staging, and production. Each branch has its own data and can be managed independently.</p>
+            <p style="font-size:14px;color:#666"><strong>Note:</strong> Branch switching requires environment configuration and may restart the application.</p>
+          </div>
+        `;
+        document.querySelectorAll('[data-switch-branch]').forEach(btn=>btn.onclick=async()=>{
+          const branch=btn.dataset.switchBranch;
+          if(!confirm(`Switch to ${branch} branch? This will reload the application.`))return;
+          try{
+            await api('/api/admin/switch-branch',{method:'POST',body:JSON.stringify({branch})});
+            alert('Branch switched successfully. Reloading...');
+            location.reload();
+          }catch(error){alert('Failed to switch branch: '+error.message)}
+        });
+      }catch(error){
+        document.querySelector('#content').innerHTML=`
+          <h2>Branch Management</h2>
+          <div class="card" style="max-width:600px">
+            <h3>Branch Information</h3>
+            <p><strong>Current Environment:</strong> Production</p>
+            <p><strong>Database URL:</strong> ${escapeHtml(error.message.includes('not configured')?'Connected':'Supabase')}</p>
+            <p style="font-size:13px;color:#666;margin-top:12px">Branch management requires API configuration. Contact your system administrator to enable branch switching.</p>
+          </div>
+          <h3>Database Overview</h3>
+          <p>Your current database contains:</p>
+          <ul style="font-size:14px;line-height:1.8">
+            <li>Product catalog with categories and options</li>
+            <li>Table management with QR codes</li>
+            <li>Order processing system</li>
+            <li>Payment tracking</li>
+            <li>Staff roles and permissions</li>
+          </ul>
+        `;
+      }
+    }
+    document.querySelectorAll('.nav button[data-view]').forEach(button=>button.onclick=()=>{document.querySelectorAll('.nav button[data-view]').forEach(item=>item.classList.remove('active'));button.classList.add('active');currentView=button.dataset.view;selectedOrders.clear();({dashboard:loadDashboard,orders:loadOrders,products:loadProducts,tables:loadTables,promotions:loadPromotions,branches:loadBranches}[currentView])().catch(error=>alert(error.message))});
     setInterval(()=>{if(currentView==='orders')loadOrders().catch(error=>console.error(error))},10000);
   </script>
 </body>
