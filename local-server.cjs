@@ -615,44 +615,11 @@ const server=http.createServer(async(req,res)=>{
         .run(body.tableNumber.trim(),body.name||"",branch.id,body.active===false?0:1,crypto.randomUUID());
       return sendJson(res,201,db.prepare("SELECT * FROM tables WHERE branch_id=? AND table_number=?").get(branch.id,body.tableNumber.trim()));
     }
-    if(method==="POST"&&url.pathname=== "/api/admin/products") {
-      const auth=requireAuth(req,res,['admin','staff']); if(!auth)return;
-      const body=await readJson(req), cat=db.prepare("SELECT id FROM categories WHERE name=?").get(body.category);
-      if(Object.prototype.hasOwnProperty.call(body,"stock")) {
-        return sendJson(res,400,{error:"Stock is managed by the inventory system"});
-      }
-      if(!cat||!String(body.name||"").trim()||!Number.isFinite(Number(body.price))||Number(body.price)<0) {
-        return sendJson(res,400,{error:"Valid category, name and non-negative price are required"});
-      }
-      const info=db.prepare("INSERT INTO products (name,description,category_id,price,image_url,available,featured) VALUES (?,?,?,?,?,?,?)")
-        .run(String(body.name).trim(),body.description||"",cat.id,Number(body.price),body.imageUrl||"",body.available===false?0:1,body.featured?1:0);
-      return sendJson(res,201,db.prepare("SELECT * FROM products WHERE id=?").get(Number(info.lastInsertRowid)));
-    }
-    const productMatch=url.pathname.match(/^\/api\/admin\/products\/(\d+)$/);
-    if(method==="PATCH"&&productMatch) {
-      const auth=requireAuth(req,res,['admin','staff']); if(!auth)return;
-      const body=await readJson(req), existing=db.prepare("SELECT * FROM products WHERE id=?").get(Number(productMatch[1]));
-      if(!existing) return sendJson(res,404,{error:"Product not found"});
-      if(Object.prototype.hasOwnProperty.call(body,"stock")) {
-        return sendJson(res,400,{error:"Stock is managed by the inventory system"});
-      }
-      const cat=body.category ? db.prepare("SELECT id FROM categories WHERE name=?").get(body.category) : null;
-      if(body.category&&!cat) return sendJson(res,400,{error:"Category not found"});
-      if(body.name!==undefined&&(!String(body.name).trim())) return sendJson(res,400,{error:"Product name is required"});
-      if(body.price!==undefined&&(!Number.isFinite(Number(body.price))||Number(body.price)<0)) {
-        return sendJson(res,400,{error:"Price must be a non-negative number"});
-      }
-      db.prepare(`UPDATE products SET name=?,description=?,category_id=?,price=?,image_url=?,available=?,featured=? WHERE id=?`).run(
-        String(body.name??existing.name).trim(),body.description??existing.description,cat?.id??existing.category_id,
-        Number.isFinite(Number(body.price))?Number(body.price):existing.price,body.imageUrl??existing.image_url,
-        body.available===undefined?existing.available:(body.available?1:0),body.featured===undefined?existing.featured:(body.featured?1:0),
-        existing.id);
-      return sendJson(res,200,db.prepare("SELECT * FROM products WHERE id=?").get(existing.id));
-    }
-    if(method==="DELETE"&&productMatch) {
-      const auth=requireAuth(req,res,['admin']); if(!auth)return;
-      const result=db.prepare("UPDATE products SET available=0 WHERE id=?").run(Number(productMatch[1]));
-      return result.changes?sendJson(res,200,{deleted:true}):sendJson(res,404,{error:"Product not found"});
+    const productAdminRoute=url.pathname.match(/^\/api\/admin\/products(?:\/\d+)?$/);
+    if(productAdminRoute&&["POST","PUT","PATCH","DELETE"].includes(method)) {
+      const roles=method==="DELETE"?["admin"]:["admin","staff"];
+      const auth=requireAuth(req,res,roles); if(!auth)return;
+      return sendJson(res,405,{error:"Product management is read-only"});
     }
     const tableMatch=url.pathname.match(/^\/api\/admin\/tables\/(\d+)$/);
     if(method==="PATCH"&&tableMatch) {

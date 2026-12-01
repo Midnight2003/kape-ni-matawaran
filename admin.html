@@ -203,33 +203,7 @@
     }
     async function loadProducts(){
       const ps=await api(branchPath('/api/products'));
-      document.querySelector('#content').innerHTML=`<h2>Products</h2><p>Available cups use this branch's recipe and ingredient inventory; other item counts use external inventory. Counts are read-only here.</p><div class="toolbar"><button id="newProduct">Add product</button></div><table class="table"><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Available cups / units · ${escapeHtml(activeBranchName())}</th><th>Available</th><th></th></tr></thead><tbody>${ps.map(p=>`<tr><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.category)}</td><td>₱${Number(p.price).toFixed(2)}</td><td>${escapeHtml(displayedCupCount(p))}</td><td>${p.available?'Yes':'No'}</td><td><button data-edit-product="${p.id}">Edit</button>${userRole==='admin'?` <button data-delete="${p.id}">Deactivate</button>`:''}</td></tr>`).join('')}</tbody></table>`;
-      document.querySelector('#newProduct').onclick=async()=>{
-        const name=prompt('Product name');if(!name)return;
-        const category=prompt('Category (Coffee, Non-Coffee, Pastries, Meals)','Coffee');if(!category)return;
-        const priceValue=prompt('Price','100');if(priceValue===null)return;
-        const price=Number(priceValue);
-        if(!name.trim()||!Number.isFinite(price)||price<0){alert('Enter a name and non-negative price.');return}
-        try{await api('/api/admin/products',{method:'POST',body:JSON.stringify({name,category,price})});await loadProducts()}
-        catch(error){alert(error.message)}
-      };
-      document.querySelectorAll('[data-edit-product]').forEach(button=>button.onclick=async()=>{
-        const product=ps.find(item=>String(item.id)===button.dataset.editProduct);
-        const name=prompt('Product name',product.name);if(name===null)return;
-        const category=prompt('Category',product.category);if(category===null)return;
-        const priceValue=prompt('Price',String(product.price));if(priceValue===null)return;
-        const price=Number(priceValue);
-        if(!name.trim()||!Number.isFinite(price)||price<0){alert('Enter a name and non-negative price.');return}
-        try{
-          await api('/api/admin/products/'+encodeURIComponent(product.id),{method:'PATCH',body:JSON.stringify({name,category,price,available:confirm('Is this product available for ordering?')})});
-          await loadProducts();
-        }catch(error){alert(error.message)}
-      });
-      document.querySelectorAll('[data-delete]').forEach(button=>button.onclick=async()=>{
-        if(!confirm('Deactivate this product? It will disappear from the customer menu but remain in order history.'))return;
-        try{await api('/api/admin/products/'+encodeURIComponent(button.dataset.delete),{method:'DELETE'});await loadProducts()}
-        catch(error){alert(error.message)}
-      });
+      document.querySelector('#content').innerHTML=`<h2>Products</h2><p>Drink cup counts are estimates based on this branch's recipe and ingredient inventory; other item counts come from the external inventory system. Product details and availability are read-only here.</p><table class="table"><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Estimated cups / units · ${escapeHtml(activeBranchName())}</th><th>Available</th></tr></thead><tbody>${ps.map(p=>`<tr><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.category)}</td><td>₱${Number(p.price).toFixed(2)}</td><td>${escapeHtml(displayedCupCount(p))}</td><td>${p.available?'Yes':'No'}</td></tr>`).join('')}</tbody></table>`;
     }
     async function loadBranches(){
       if(userRole!=='admin')return;

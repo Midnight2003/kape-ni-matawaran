@@ -304,32 +304,29 @@ test("stock validation aggregates duplicate product lines before reserving inven
   assert.equal(db.prepare("SELECT stock FROM products WHERE id=4").get().stock, initialStock);
 });
 
-test("product administration leaves stock to the inventory system", async () => {
-  const originalStock = db.prepare("SELECT stock FROM products WHERE id=1").get().stock;
-  const patched = await request("/api/admin/products/1", {
-    method: "PATCH",
-    body: JSON.stringify({ stock: originalStock + 5 }),
-  });
-  assert.equal(patched.status, 400);
-  assert.match(patched.body.error, /managed by the inventory system/i);
-  assert.equal(db.prepare("SELECT stock FROM products WHERE id=1").get().stock, originalStock);
-
+test("product administration is read-only for create, edit, and deactivate requests", async () => {
+  const original = db.prepare("SELECT name,price,stock,available FROM products WHERE id=1").get();
   const rejectedCreate = await request("/api/admin/products", {
     method: "POST",
-    body: JSON.stringify({ name: "Stocked item", category: "Coffee", price: 5, stock: 10 }),
+    body: JSON.stringify({ name: "Changed product", category: "Coffee", price: 5 }),
   });
-  assert.equal(rejectedCreate.status, 400);
-  assert.equal(db.prepare("SELECT COUNT(*) count FROM products WHERE name='Stocked item'").get().count, 0);
+  assert.equal(rejectedCreate.status, 405);
+  assert.match(rejectedCreate.body.error, /read-only/i);
+  assert.equal(db.prepare("SELECT COUNT(*) count FROM products WHERE name='Changed product'").get().count, 0);
 
-  const created = await request("/api/admin/products", {
-    method: "POST",
-    body: JSON.stringify({ name: "Externally stocked item", category: "Coffee", price: 5 }),
-  });
-  assert.equal(created.status, 201);
-  db.prepare("UPDATE products SET stock=7 WHERE id=?").run(created.body.id);
-  const deactivated = await request(`/api/admin/products/${created.body.id}`, { method: "DELETE" });
-  assert.equal(deactivated.status, 200);
-  assert.equal(db.prepare("SELECT stock FROM products WHERE id=?").get(created.body.id).stock, 7);
+  for (const method of ["PATCH", "PUT"]) {
+    const rejectedEdit = await request("/api/admin/products/1", {
+      method,
+      body: JSON.stringify({ name: "Changed product", price: 5, available: false, stock: 0 }),
+    });
+    assert.equal(rejectedEdit.status, 405);
+    assert.match(rejectedEdit.body.error, /read-only/i);
+  }
+
+  const rejectedDeactivate = await request("/api/admin/products/1", { method: "DELETE" });
+  assert.equal(rejectedDeactivate.status, 405);
+  assert.match(rejectedDeactivate.body.error, /read-only/i);
+  assert.deepEqual(db.prepare("SELECT name,price,stock,available FROM products WHERE id=1").get(), original);
 });
 
 test("accepting a cash order marks it paid without settling card payments", async () => {

@@ -636,66 +636,10 @@ async function handle(request) {
     return data ? json(data) : json({ error: "Table not found" }, 404);
   }
 
-  if (route === "admin/products" && method === "POST") {
-    const { service: staffService } = await requireStaff(request, ["admin", "staff"]);
-    if (Object.prototype.hasOwnProperty.call(body, "stock")) {
-      return json({ error: "Stock is managed by the inventory system" }, 400);
-    }
-    const { data: category, error: categoryError } = await staffService.from("categories").select("id").eq("name", body.category).maybeSingle();
-    assertNoError(categoryError);
-    if (!category || !String(body.name || "").trim() || !Number.isFinite(Number(body.price)) || Number(body.price) < 0) {
-      return json({ error: "Valid category, product name and non-negative price are required" }, 400);
-    }
-    const { data, error } = await staffService.from("products").insert({
-      name: String(body.name).trim(), description: body.description || "", category_id: category.id,
-      price: Number(body.price), image_url: body.imageUrl || null, available: body.available !== false,
-      featured: Boolean(body.featured),
-    }).select("*").single();
-    assertNoError(error);
-    return json(data, 201);
-  }
-  const productMatch = route.match(/^admin\/products\/(\d+)$/);
-  if (productMatch && method === "PATCH") {
-    const { service: staffService } = await requireStaff(request, ["admin", "staff"]);
-    if (Object.prototype.hasOwnProperty.call(body, "stock")) {
-      return json({ error: "Stock is managed by the inventory system" }, 400);
-    }
-    const update = {};
-    if (body.name !== undefined) {
-      update.name = String(body.name).trim();
-      if (!update.name) return json({ error: "Product name is required" }, 400);
-    }
-    for (const [source, target] of [["description","description"],["imageUrl","image_url"]]) {
-      if (body[source] !== undefined) update[target] = String(body[source]);
-    }
-    for (const field of ["available", "featured"]) {
-      if (body[field] !== undefined) {
-        if (typeof body[field] !== "boolean") return json({ error: `${field} must be a boolean` }, 400);
-        update[field] = body[field];
-      }
-    }
-    if (body.price !== undefined) {
-      const price = Number(body.price);
-      if (!Number.isFinite(price) || price < 0) return json({ error: "Price must be a non-negative number" }, 400);
-      update.price = price;
-    }
-    if (body.category) {
-      const { data: category, error } = await staffService.from("categories").select("id").eq("name", body.category).maybeSingle();
-      assertNoError(error);
-      if (!category) return json({ error: "Category not found" }, 400);
-      update.category_id = category.id;
-    }
-    const { data, error } = await staffService.from("products").update(update)
-      .eq("id", Number(productMatch[1])).select("*").maybeSingle();
-    assertNoError(error);
-    return data ? json(data) : json({ error: "Product not found" }, 404);
-  }
-  if (productMatch && method === "DELETE") {
-    const { service: staffService } = await requireStaff(request, ["admin"]);
-    const { data, error } = await staffService.from("products").update({ available: false })
-      .eq("id", Number(productMatch[1])).select("id").maybeSingle();
-    assertNoError(error);
-    return data ? json({ deleted: true }) : json({ error: "Product not found" }, 404);
+  const productAdminRoute = route === "admin/products" || /^admin\/products\/\d+$/.test(route);
+  if (productAdminRoute && ["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+    await requireStaff(request, ["admin", "staff"]);
+    return json({ error: "Product management is read-only" }, 405);
   }
 
   if (route === "admin/promotions" && method === "GET") {
