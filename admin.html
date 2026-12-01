@@ -5,6 +5,24 @@
   <title>Admin · Kape ni Matawaran</title>
   <style>
     :root{--ink:#251d17;--cream:#f7f3eb;--line:#e4dacb;--success:#2e7d46;--danger:#b3413a;--primary:#4c6ef5}*{box-sizing:border-box}body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:var(--cream);color:var(--ink)}body.logged-out{display:grid;place-items:center;min-height:100vh}.app{display:grid;grid-template-columns:220px 1fr;min-height:100vh}.sidebar{background:#2d241e;color:#fff;padding:24px}.brand{font-family:Georgia;font-size:20px}.nav button{display:block;width:100%;margin-top:8px;border:0;border-radius:8px;padding:11px;text-align:left;background:transparent;color:#ddd;cursor:pointer}.nav button.active{background:#fff;color:var(--ink)}main{padding:28px}.branch-context{display:flex;align-items:center;gap:10px;margin-bottom:18px}.branch-context label{font-weight:700}.branch-context select{padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;min-width:200px}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px}.card strong{display:block;font-size:28px;margin-top:8px}.orders{margin-top:20px}.order{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:10px;position:relative}.order.new-order{animation:pulse 1.5s;border-color:var(--success)}@keyframes pulse{0%,100%{border-color:var(--line)}50%{border-color:var(--success);box-shadow:0 0 10px rgba(46,125,70,.3)}}.order-head{display:flex;justify-content:space-between;align-items:center}.order-timer{font-size:12px;color:#666;font-weight:600;margin-left:8px}.order-select-box{display:flex;align-items:center;gap:8px;margin-top:10px}.order-checkbox{width:18px;height:18px;cursor:pointer}.filter-bar{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:16px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}.filter-bar input,.filter-bar select{padding:8px 12px;border:1px solid var(--line);border-radius:7px;font-size:14px;min-width:150px}.filter-bar input{flex:1;min-width:200px}.filter-bar button{padding:8px 16px;border:0;border-radius:7px;background:var(--ink);color:#fff;font-weight:600;cursor:pointer}.login{width:min(360px,90vw);background:#fff;border-radius:16px;padding:28px;box-shadow:0 18px 50px rgba(0,0,0,.12)}.login input{width:100%;margin:8px 0;padding:11px;border:1px solid var(--line);border-radius:8px}.login button,.toolbar button{width:100%;border:0;border-radius:8px;padding:11px;background:var(--ink);color:#fff;font-weight:700;cursor:pointer}.toolbar{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap}.toolbar button{width:auto}.hidden{display:none}.table{width:100%;border-collapse:collapse;background:#fff}.order-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.order-actions button{border:0;border-radius:7px;padding:8px 14px;font-weight:700;cursor:pointer}.btn-accept{background:var(--success);color:#fff}.btn-progress{background:var(--ink);color:#fff}.btn-complete{background:var(--primary);color:#fff}.btn-danger{background:var(--danger);color:#fff}.btn-ghost{background:#fff;border:1px solid var(--line)!important;color:var(--ink)}.badge{display:inline-block;border-radius:99px;padding:3px 10px;font-size:12px;font-weight:700;background:#eee}.badge.pending{background:#f6e0b0;color:#7a5a00}.badge.accepted{background:#d3ead8;color:#1e5a2f}.badge.preparing{background:#d8e4f6;color:#2d4a8a}.badge.ready{background:#e6dcf6;color:#5a3a7a}.badge.completed{background:#d9d9d9;color:#4a4a4a}.badge.rejected,.badge.cancelled{background:#f0d3d1;color:#8a2a24}.qr-modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:grid;place-items:center;z-index:50}.qr-modal .qr-card{background:#fff;border-radius:14px;padding:24px;text-align:center;max-width:360px}.qr-modal img{width:240px;height:240px}.qr-modal .qr-actions{display:flex;gap:8px;justify-content:center;margin-top:12px;flex-wrap:wrap}.qr-modal a,.qr-modal button{border:0;border-radius:7px;padding:9px 14px;background:var(--ink);color:#fff;font-weight:700;text-decoration:none;cursor:pointer;display:inline-block}.table th,.table td{border-bottom:1px solid var(--line);padding:10px;text-align:left;font-size:13px}.table input,.table select{padding:7px;border:1px solid var(--line);border-radius:6px}.table button{padding:7px 12px;border:0;border-radius:6px;background:var(--ink);color:#fff;cursor:pointer;font-size:12px}.bulk-actions{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:16px;display:none;align-items:center;gap:10px;flex-wrap:wrap}.bulk-actions.show{display:flex}.bulk-actions button{padding:8px 16px;border:0;border-radius:7px;font-weight:600;cursor:pointer}.bulk-actions .btn-accept{background:var(--success);color:#fff}.bulk-actions .btn-ghost{background:transparent;border:1px solid var(--line)!important;color:var(--ink)}@media(max-width:760px){body.logged-out{display:block}.app{grid-template-columns:1fr}.sidebar{display:none}.cards{grid-template-columns:1fr}main{padding:16px}.filter-bar{flex-direction:column;align-items:stretch}.filter-bar input,.filter-bar select{min-width:100%}}
+    .admin-shimmer{background:linear-gradient(100deg,#eee9e1 20%,#fff 45%,#eee9e1 70%);background-size:250% 100%;animation:admin-shimmer 1.4s ease-in-out infinite;border-radius:6px}
+    @keyframes admin-shimmer{to{background-position:-150% 0}}
+    .admin-loading-card{min-height:100px}
+    .admin-loading-line{height:12px;margin:6px 0}
+    .admin-loading-line.short{width:45%}
+    .admin-loading-state{padding:6px 0}
+    .admin-loading-label{display:flex;align-items:center;gap:9px;margin:8px 0 16px;color:#66594d;font-size:14px}
+    .admin-loading-spinner{width:16px;height:16px;border:2px solid #d5c8b7;border-top-color:var(--primary);border-radius:50%;animation:admin-spin .8s linear infinite}
+    @keyframes admin-spin{to{transform:rotate(360deg)}}
+    .admin-loading-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;padding:16px 12px;border-bottom:1px solid var(--line);background:#fff}
+    .admin-loading-row span{height:12px}
+    .admin-loading-row span:last-child{width:65%}
+    .admin-loading-order{height:118px;margin:10px 0;padding:16px;border:1px solid var(--line);border-radius:12px;background:#fff}
+    .admin-loading-order span{display:block;height:12px;margin:8px 0}
+    .admin-loading-order span:first-child{width:38%}
+    .admin-loading-order span:last-child{width:70%}
+    .admin-load-error{grid-column:1/-1;padding:14px;border:1px solid #e4b7b2;border-radius:8px;background:#fff1ef;color:#8a2a24}
+    @media(prefers-reduced-motion:reduce){.admin-shimmer,.admin-loading-spinner{animation:none}}
   </style>
 </head>
 <body class="logged-out">
@@ -48,7 +66,7 @@
     async function initializeBranchContext(){
       activeBranches=await api('/api/branches');
       const context=document.querySelector('#branchContext');
-      if(!activeBranches.length){context.textContent='No active branches are available.';context.classList.remove('hidden');return false}
+      if(!activeBranches.length){context.textContent='No active branches are available.';context.classList.remove('hidden');document.querySelector('#cards').innerHTML='';document.querySelector('#cards').removeAttribute('aria-busy');document.querySelector('#cards').removeAttribute('role');document.querySelector('#cards').removeAttribute('aria-live');document.querySelector('#cards').removeAttribute('aria-label');return false}
       if(!activeBranches.some(branch=>branch.id===activeBranchId))activeBranchId=activeBranches.find(branch=>branch.name.toLowerCase()==='main branch')?.id||activeBranches[0].id;
       localStorage.setItem('kape-admin-branch',activeBranchId);
       context.innerHTML=`<label for="activeBranchSelect">Working branch</label><select id="activeBranchSelect">${activeBranches.map(branch=>`<option value="${escapeHtml(branch.id)}" ${branch.id===activeBranchId?'selected':''}>${escapeHtml(branch.name)}</option>`).join('')}</select>`;
@@ -61,7 +79,35 @@
     }
     async function loadCurrentView(){
       const loaders={dashboard:loadDashboard,orders:loadOrders,products:loadProducts,tables:loadTables,promotions:loadPromotions,branches:loadBranches};
-      await loaders[currentView]();
+      showAdminLoadingState(currentView);
+      try{await loaders[currentView]();}
+      catch(error){showAdminLoadError(currentView,error);throw error;}
+      finally{
+        const cards=document.querySelector('#cards'),content=document.querySelector('#content');
+        cards.removeAttribute('aria-busy');cards.removeAttribute('role');cards.removeAttribute('aria-live');cards.removeAttribute('aria-label');
+        content.removeAttribute('aria-busy');
+      }
+    }
+    function showAdminLoadingState(view){
+      const labels={dashboard:'dashboard',orders:'orders',products:'products',tables:'tables and QR codes',promotions:'promotions',branches:'business locations'};
+      const cards=document.querySelector('#cards'),content=document.querySelector('#content');
+      if(view==='dashboard'){
+        content.innerHTML='';
+        cards.setAttribute('role','status');cards.setAttribute('aria-live','polite');cards.setAttribute('aria-label','Loading dashboard');cards.setAttribute('aria-busy','true');
+        cards.innerHTML=Array.from({length:3},()=>'<div class="card admin-loading-card" aria-hidden="true"><div class="admin-shimmer admin-loading-line short"></div><div class="admin-shimmer admin-loading-line"></div></div>').join('');
+        return;
+      }
+      content.setAttribute('aria-busy','true');
+      const rows=Array.from({length:view==='orders'?3:5},()=>view==='orders'
+        ?'<div class="admin-loading-order" aria-hidden="true"><span class="admin-shimmer"></span><span class="admin-shimmer"></span><span class="admin-shimmer"></span></div>'
+        :'<div class="admin-loading-row" aria-hidden="true"><span class="admin-shimmer"></span><span class="admin-shimmer"></span><span class="admin-shimmer"></span><span class="admin-shimmer"></span></div>').join('');
+      content.innerHTML=`<div class="admin-loading-state" role="status" aria-live="polite"><div class="admin-loading-label"><span class="admin-loading-spinner" aria-hidden="true"></span>Loading ${labels[view]||'data'}…</div>${rows}</div>`;
+    }
+    function showAdminLoadError(view,error){
+      const labels={dashboard:'dashboard',orders:'orders',products:'products',tables:'tables and QR codes',promotions:'promotions',branches:'business locations'};
+      const target=document.querySelector(view==='dashboard'?'#cards':'#content');
+      target.innerHTML=`<div class="admin-load-error" role="alert">Could not load ${labels[view]||'data'}: ${escapeHtml(error.message||'Please try again.')}</div>`;
+      target.removeAttribute('aria-busy');target.removeAttribute('role');target.removeAttribute('aria-live');target.removeAttribute('aria-label');
     }
     const formatElapsedTime=isoDate=>{
       const elapsed=Math.floor((Date.now()-new Date(isoDate).getTime())/1000);
@@ -71,7 +117,7 @@
     };
     document.querySelector('#login').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.currentTarget);try{const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:fd.get('email'),password:fd.get('password')})});const b=await r.json();if(!r.ok)throw new Error(b.error);saveSession(b);location.reload();}catch(err){alert(err.message)}};
     document.querySelector('#logout').onclick=clearSession;
-    if(token){document.body.classList.remove('logged-out');document.querySelector('#login').classList.add('hidden');document.querySelector('#app').classList.remove('hidden');if(userRole==='kitchen')document.querySelectorAll('.nav button[data-view]').forEach(button=>{if(!['dashboard','orders'].includes(button.dataset.view))button.hidden=true});if(userRole!=='admin')document.querySelector('[data-view="branches"]').hidden=true;initializeBranchContext().then(ready=>ready?loadDashboard():null).catch(e=>alert(e.message));}
+    if(token){document.body.classList.remove('logged-out');document.querySelector('#login').classList.add('hidden');document.querySelector('#app').classList.remove('hidden');if(userRole==='kitchen')document.querySelectorAll('.nav button[data-view]').forEach(button=>{if(!['dashboard','orders'].includes(button.dataset.view))button.hidden=true});if(userRole!=='admin')document.querySelector('[data-view="branches"]').hidden=true;showAdminLoadingState('dashboard');initializeBranchContext().then(ready=>ready?loadCurrentView():null).catch(e=>{showAdminLoadError('dashboard',e);alert(e.message)});}
     async function loadDashboard(){const d=await api(branchPath('/api/admin/dashboard'));document.querySelector('#cards').innerHTML=`<div class="card">Total orders · ${escapeHtml(activeBranchName())}<strong>${d.totalOrders}</strong></div><div class="card">Active orders<strong>${d.activeOrders}</strong></div><div class="card">Paid sales<strong>₱${Number(d.totalSales).toFixed(2)}</strong></div>`;}
     const transitions={pending:['accepted','rejected','cancelled'],accepted:['preparing','rejected','cancelled'],preparing:['ready'],ready:['completed'],completed:[],rejected:[],cancelled:[]};
     function orderItems(order){return order.items||order.order_items||[]}

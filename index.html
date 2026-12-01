@@ -238,6 +238,15 @@
     .section-heading { display:flex;align-items:center;gap:5px;margin:12px 0 8px;font-size:13px; }
     .section-heading span { color:#c25b32;font-size:12px; }
     .product-grid { display:grid;grid-template-columns:1fr 1fr;gap:9px; }
+    .product-skeleton { min-height:190px;border:1px solid #e1c9a5;border-radius:12px;background:#fff;overflow:hidden; }
+    .skeleton-block { background:linear-gradient(100deg,#eee4d7 20%,#fff8ed 45%,#eee4d7 70%);background-size:250% 100%;animation:menu-shimmer 1.4s ease-in-out infinite; }
+    .product-skeleton-image { height:110px; }
+    .product-skeleton-info { display:grid;gap:8px;padding:10px; }
+    .product-skeleton-line { height:10px;border-radius:5px; }
+    .product-skeleton-line.short { width:55%; }
+    .product-skeleton-line.price { width:32%;height:13px;margin-top:3px; }
+    @keyframes menu-shimmer { to { background-position:-150% 0; } }
+    @media (prefers-reduced-motion: reduce) { .skeleton-block { animation:none; } }
     .product-card {
       min-height:190px;
       border:1px solid #e1c9a5;
@@ -346,6 +355,8 @@
       .welcome { padding-left:16px;padding-right:16px; }
       .product-card { min-height:182px; }
       .product-card img { height:102px;flex-basis:102px; }
+      .product-skeleton { min-height:182px; }
+      .product-skeleton-image { height:102px; }
       .product-card h3 { font-size:11px; }
       .product-card p { font-size:9px; }
       .detail-footer { left:12px;right:12px;gap:7px; }
@@ -363,7 +374,7 @@
       <div class="table-box hidden" id="tableBox"></div>
       <p class="welcome-copy" id="welcomeCopy">Scan the QR code at your table to order dine-in, or choose takeout.</p>
       <label class="branch-picker" id="pickupBranchChoice">Pickup location
-        <select id="pickupBranch" aria-label="Choose a pickup branch"></select>
+        <select id="pickupBranch" aria-label="Choose a pickup branch" disabled><option>Loading locations…</option></select>
       </label>
       <div class="qr hidden" id="qrWrap"><img id="tableQr" alt="QR code for this registered table" style="width:100%;height:100%;object-fit:contain"></div>
       <div class="mini-label hidden" id="qrLabel">Scan to open this table's menu</div>
@@ -385,8 +396,8 @@
         <div class="categories" id="categories"></div>
         <div class="hero"><div class="hero-content"><small>MADE FRESH FOR YOU</small><strong>Fresh coffee<br>all day.</strong></div></div>
         <div class="section-heading"><span>♥</span> <span id="productHeading">Menu</span></div>
-        <div class="loading" id="menuLoading">Loading the menu…</div>
-        <div class="product-grid" id="productGrid"></div>
+        <div class="loading" id="menuLoading" role="status" aria-live="polite">Brewing your menu…</div>
+        <div class="product-grid" id="productGrid" aria-busy="true"></div>
         <div class="inline-error hidden" id="menuError"></div>
       </div>
       <div class="cart-bar hidden" id="cartBar"><div class="cart-icon">🛒<span class="cart-badge" id="cartBadge">0</span></div><strong id="cartCountText">0 items</strong><button onclick="showScreen(4)">VIEW CART →</button></div>
@@ -495,9 +506,19 @@
       if(!categoriesPromise)categoriesPromise=api("/api/categories").then(data=>{categories=data;return data;}).catch(error=>{categoriesPromise=null;throw error;});
       return categoriesPromise;
     }
+    function showMenuLoadingState(){
+      const grid=$("#productGrid");
+      grid.setAttribute("aria-busy","true");
+      grid.innerHTML=Array.from({length:4},()=>`<div class="product-skeleton" aria-hidden="true">
+        <div class="skeleton-block product-skeleton-image"></div>
+        <div class="product-skeleton-info"><div class="skeleton-block product-skeleton-line"></div>
+          <div class="skeleton-block product-skeleton-line short"></div><div class="skeleton-block product-skeleton-line price"></div></div>
+      </div>`).join("");
+    }
 
     async function initialize(){
       setError($("#appError"),"");
+      showMenuLoadingState();
       try{
         const params=new URLSearchParams(location.search);
         const categoryPromise=loadCategories();
@@ -592,11 +613,13 @@
     async function loadMenu(){
       $("#menuLoading").classList.remove("hidden");
       setError($("#menuError"),"");
+      const grid=$("#productGrid");
+      showMenuLoadingState();
       try{
         const branchQuery=selectedBranchId?"?branch_id="+encodeURIComponent(selectedBranchId):"";
         [categories,products]=await Promise.all([loadCategories(),api("/api/products"+branchQuery)]);
         renderCategories();renderProducts();
-      }catch(error){setError($("#menuError"),error.message);throw error;}
+      }catch(error){grid.innerHTML="";grid.setAttribute("aria-busy","false");setError($("#menuError"),error.message);throw error;}
       finally{$("#menuLoading").classList.add("hidden");}
     }
     async function loadBranches(){
@@ -641,6 +664,7 @@
           <span class="price">${money(product.price)}</span>${availabilityText?`<span class="availability" style="display:block;font-size:12px;color:#666;margin-top:4px">${escapeHtml(availabilityText)}</span>`:""}<button class="plus" data-open-product="${Number(product.id)}" ${available?"":"disabled"} aria-label="Customize ${escapeHtml(product.name)}">${available?"+":"×"}</button></div>
         </article>`;
       }).join(""):`<div class="empty-state">${products.length?"No products match your search.":"The menu has no products yet. Please check back later."}</div>`;
+      $("#productGrid").setAttribute("aria-busy","false");
       $("#productGrid").querySelectorAll("[data-product]").forEach(card=>{
         const open=()=>{const product=products.find(item=>Number(item.id)===Number(card.dataset.product));if(product&&product.available&&availableUnits(product)>0)openProduct(product);};
         card.onclick=event=>{if(!event.target.closest("[data-open-product]"))open();};
