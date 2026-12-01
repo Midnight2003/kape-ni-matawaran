@@ -10,6 +10,7 @@ const json = (body, status = 200) =>
   });
 
 const branchIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+let cachedServiceClient;
 
 function clients() {
   const url = process.env.SUPABASE_URL;
@@ -18,9 +19,19 @@ function clients() {
   if (!url || !secretKey || !publishableKey) {
     throw Object.assign(new Error("Database service is not configured for this deployment. Configure the required Supabase environment variables."), { status: 503 });
   }
-  const service = createClient(url, secretKey, { auth: { persistSession: false, autoRefreshToken: false } });
-  const publicClient = createClient(url, publishableKey, { auth: { persistSession: false, autoRefreshToken: false } });
-  return { service, publicClient };
+  if (!cachedServiceClient) {
+    cachedServiceClient = createClient(url, secretKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  }
+  return cachedServiceClient;
+}
+
+function createPublicClient() {
+  const url = process.env.SUPABASE_URL;
+  const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY;
+  if (!url || !publishableKey) {
+    throw Object.assign(new Error("Database service is not configured for this deployment. Configure the required Supabase environment variables."), { status: 503 });
+  }
+  return createClient(url, publishableKey, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
 function assertNoError(error) {
@@ -99,7 +110,7 @@ async function requireStaff(request, allowedRoles) {
   const authorization = request.headers.get("authorization") || "";
   const token = authorization.replace(/^Bearer\s+/i, "");
   if (!token) throw Object.assign(new Error("Authentication required"), { status: 401 });
-  const { service } = clients();
+  const service = clients();
   const { data: userData, error: authError } = await service.auth.getUser(token);
   if (authError || !userData.user) throw Object.assign(new Error("Session expired"), { status: 401 });
   const { data: profile, error } = await service.from("staff_profiles")
@@ -141,7 +152,7 @@ async function handle(request) {
 
   if (method === "GET" && route === "health") {
     try {
-      const { service } = clients();
+      const service = clients();
       const requiredTables = ["branches", "categories", "products", "product_sizes", "product_options",
         "tables", "promotions", "orders", "order_items", "payments", "order_status_history"];
       const checks = await Promise.all(requiredTables.map(table => service.from(table).select("id").limit(1)));
@@ -158,7 +169,7 @@ async function handle(request) {
     }
   }
 
-  const { service, publicClient } = clients();
+  const service = clients();
 
   if (method === "GET" && route === "branches") {
     const { data, error } = await service.from("branches")
@@ -178,7 +189,7 @@ async function handle(request) {
     const search = url.searchParams.get("search");
     const branchId = url.searchParams.get("branch_id");
     let query = service.from("products")
-      .select("*,categories(name),product_sizes(*),product_options(*)")
+      .select("id,name,description,price,image_url,available,featured,stock,drink_id,categories(name),product_sizes(id,name,price_adjustment),product_options(id,name,price,required)")
       .order("featured", { ascending: false }).order("name");
     if (category) {
       const { data: categoryRow, error } = await service.from("categories").select("id").eq("name", category).maybeSingle();
@@ -436,6 +447,7 @@ async function handle(request) {
     const email = String(body.email || "").trim().toLowerCase();
     const password = String(body.password || "");
     if (!email || !password) return json({ error: "Email and password are required" }, 400);
+    const publicClient = createPublicClient();
     const { data, error } = await publicClient.auth.signInWithPassword({ email, password });
     if (error || !data.session) return json({ error: "Invalid credentials" }, 401);
     const { data: profile, error: profileError } = await service.from("staff_profiles")
@@ -455,6 +467,7 @@ async function handle(request) {
   if (method === "POST" && route === "auth/refresh") {
     const refreshToken = String(body.refreshToken || "");
     if (!refreshToken) return json({ error: "Refresh token is required" }, 400);
+    const publicClient = createPublicClient();
     const { data, error } = await publicClient.auth.refreshSession({ refresh_token: refreshToken });
     if (error || !data.session) return json({ error: "Session expired. Please sign in again." }, 401);
     const { data: profile, error: profileError } = await service.from("staff_profiles")

@@ -463,7 +463,7 @@
     const $=selector=>document.querySelector(selector);
     const money=value=>"₱"+Number(value||0).toFixed(2);
     const defaultImages={coffee:"https://images.unsplash.com/photo-1572442388796-11668a67e53d?auto=format&fit=crop&w=700&q=80",pastry:"https://images.unsplash.com/photo-1555507036-ab1f4038808a?auto=format&fit=crop&w=700&q=80",meal:"https://images.unsplash.com/photo-1528736235302-52922df5c122?auto=format&fit=crop&w=700&q=80",other:"https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=700&q=80"};
-    let categories=[],products=[],cart=[],activeCategory="All",orderType="takeout",tableNumber=null,tableToken=null,table=null,branches=[],selectedBranchId=localStorage.getItem("kape-customer-branch");
+    let categories=[],products=[],cart=[],activeCategory="All",orderType="takeout",tableNumber=null,tableToken=null,table=null,branches=[],selectedBranchId=localStorage.getItem("kape-customer-branch"),categoriesPromise=null;
     let activeProduct=null,editingIndex=-1,selectedSizeId=null,selectedTemperature="Hot",selectedAddOns=new Set(),itemQuantity=1;
     let discount=0,promoCode="",paymentMethods=null,selectedPayment="cash",activeOrder=null,pendingCardOrder=null,stripe=null,stripeElements=null,stripePaymentElement=null;
     try { cart=JSON.parse(localStorage.getItem("kape-cart")||"[]"); if(!Array.isArray(cart))cart=[]; } catch { cart=[]; }
@@ -491,11 +491,17 @@
     function saveCart(){localStorage.setItem("kape-cart",JSON.stringify(cart));}
     function fallbackImage(product){const category=String(product.category||"").toLowerCase();return product.image_url||defaultImages[category.includes("pastr")?"pastry":category.includes("meal")?"meal":category.includes("coffee")?"coffee":"other"];}
     function getProductCartCount(productId,except=-1){return cart.reduce((sum,line,index)=>sum+(line.productId===Number(productId)&&index!==except?line.quantity:0),0);}
+    function loadCategories(){
+      if(!categoriesPromise)categoriesPromise=api("/api/categories").then(data=>{categories=data;return data;}).catch(error=>{categoriesPromise=null;throw error;});
+      return categoriesPromise;
+    }
 
     async function initialize(){
       setError($("#appError"),"");
       try{
         const params=new URLSearchParams(location.search);
+        const categoryPromise=loadCategories();
+        categoryPromise.catch(()=>{});
         const branchesPromise=loadBranches();
         branchesPromise.catch(()=>{});
         tableNumber=params.get("table");tableToken=params.get("token");
@@ -588,7 +594,7 @@
       setError($("#menuError"),"");
       try{
         const branchQuery=selectedBranchId?"?branch_id="+encodeURIComponent(selectedBranchId):"";
-        [categories,products]=await Promise.all([api("/api/categories"),api("/api/products"+branchQuery)]);
+        [categories,products]=await Promise.all([loadCategories(),api("/api/products"+branchQuery)]);
         renderCategories();renderProducts();
       }catch(error){setError($("#menuError"),error.message);throw error;}
       finally{$("#menuLoading").classList.add("hidden");}
