@@ -286,7 +286,7 @@ test("health reports a clear error when a required database table is missing", a
   assert.match(health.body.error, /database is unavailable or missing required tables/i);
 });
 
-test("admins can create, edit, list, and deactivate business locations", async () => {
+test("admins can create, edit, list, and deactivate business branches", async () => {
   const unauthenticated = await request("/api/admin/branches", { headers: { authorization: "" } });
   assert.equal(unauthenticated.status, 401);
 
@@ -302,11 +302,11 @@ test("admins can create, edit, list, and deactivate business locations", async (
 
   const created = await request("/api/admin/branches", {
     method: "POST",
-    body: JSON.stringify({ name: "North Branch", address: "12 Main Street", phone: "555-0123" }),
+    body: JSON.stringify({ name: "North Branch", location: "12 Main Street" }),
   });
   assert.equal(created.status, 201);
   assert.equal(created.body.name, "North Branch");
-  assert.equal(created.body.active, 1);
+  assert.equal(created.body.is_active, 1);
 
   const duplicate = await request("/api/admin/branches", {
     method: "POST",
@@ -316,14 +316,14 @@ test("admins can create, edit, list, and deactivate business locations", async (
 
   const updated = await request(`/api/admin/branches/${created.body.id}`, {
     method: "PATCH",
-    body: JSON.stringify({ address: "34 New Avenue", active: false }),
+    body: JSON.stringify({ location: "34 New Avenue", is_active: false }),
   });
   assert.equal(updated.status, 200);
-  assert.equal(updated.body.address, "34 New Avenue");
-  assert.equal(updated.body.active, 0);
+  assert.equal(updated.body.location, "34 New Avenue");
+  assert.equal(updated.body.is_active, 0);
 
   const listed = await request("/api/admin/branches");
   assert.equal(listed.body.length, 1);
   assert.equal(listed.body[0].name, "North Branch");
-  assert.equal(listed.body[0].active, 0);
+  assert.equal(listed.body[0].is_active, 0);
 });

@@ -35,7 +35,6 @@ supabase db push
 2. Copy and run `supabase/migrations/20261127110010_initial_vercel_schema.sql`
 3. Copy and run `supabase/migrations/20261127110107_add_foreign_key_indexes.sql`
 4. Copy and run `supabase/migrations/20261201122851_mark_unpaid_orders_paid_on_acceptance.sql`
-5. Copy and run `supabase/migrations/20261201125209_create_business_branches.sql`
 
 ### Step 3: Create Admin User
 

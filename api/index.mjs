@@ -450,49 +450,59 @@ async function handle(request) {
 
   if (route === "admin/branches" && method === "GET") {
     const { service: staffService } = await requireStaff(request, ["admin"]);
-    const { data, error } = await staffService.from("business_branches")
-      .select("id,name,address,phone,active,created_at,updated_at").order("name");
+    const { data, error } = await staffService.from("branches")
+      .select("id,name,location,is_active,created_at").order("name");
     assertNoError(error);
     return json(data);
   }
   if (route === "admin/branches" && method === "POST") {
     const { service: staffService } = await requireStaff(request, ["admin"]);
     const name = typeof body.name === "string" ? body.name.trim() : "";
-    const address = typeof body.address === "string" ? body.address.trim() : "";
-    const phone = typeof body.phone === "string" ? body.phone.trim() : "";
-    if (!name || name.length > 120 || address.length > 500 || phone.length > 40
-      || (body.address !== undefined && typeof body.address !== "string")
-      || (body.phone !== undefined && typeof body.phone !== "string")
-      || (body.active !== undefined && typeof body.active !== "boolean")) {
-      return json({ error: "Provide a branch name (up to 120 characters), address (up to 500 characters), and phone (up to 40 characters)" }, 400);
+    const location = typeof body.location === "string" ? body.location.trim() : "";
+    if (!name || name.length > 120 || location.length > 500
+      || (body.location !== undefined && typeof body.location !== "string")
+      || (body.is_active !== undefined && typeof body.is_active !== "boolean")) {
+      return json({ error: "Provide a branch name (up to 120 characters) and location (up to 500 characters)" }, 400);
     }
-    const { data, error } = await staffService.from("business_branches").insert({
-      name, address, phone, active: body.active ?? true,
-    }).select("id,name,address,phone,active,created_at,updated_at").single();
+    const { data: existingBranches, error: branchesError } = await staffService.from("branches").select("name");
+    assertNoError(branchesError);
+    if (existingBranches.some(branch => branch.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+      return json({ error: "A business branch with that name already exists" }, 409);
+    }
+    const { data, error } = await staffService.from("branches").insert({
+      name, location: location || null, is_active: body.is_active ?? true,
+    }).select("id,name,location,is_active,created_at").single();
     assertNoError(error);
     return json(data, 201);
   }
-  const businessBranchMatch = route.match(/^admin\/branches\/(\d+)$/);
+  const businessBranchMatch = route.match(/^admin\/branches\/([0-9a-f-]{36})$/i);
   if (businessBranchMatch && method === "PATCH") {
     const { service: staffService } = await requireStaff(request, ["admin"]);
     const update = {};
-    for (const [source, target, limit] of [["name", "name", 120], ["address", "address", 500], ["phone", "phone", 40]]) {
+    for (const [source, target, limit] of [["name", "name", 120], ["location", "location", 500]]) {
       if (body[source] === undefined) continue;
       if (typeof body[source] !== "string" || (source === "name" && !body[source].trim())
         || body[source].trim().length > limit) {
         return json({ error: `${source} must be text with at most ${limit} characters${source === "name" ? " and cannot be empty" : ""}` }, 400);
       }
-      update[target] = body[source].trim();
+      update[target] = body[source].trim() || null;
     }
-    if (body.active !== undefined) {
-      if (typeof body.active !== "boolean") return json({ error: "active must be a boolean" }, 400);
-      update.active = body.active;
+    if (body.is_active !== undefined) {
+      if (typeof body.is_active !== "boolean") return json({ error: "is_active must be a boolean" }, 400);
+      update.is_active = body.is_active;
     }
     if (Object.keys(update).length === 0) return json({ error: "Provide at least one branch field to update" }, 400);
-    update.updated_at = new Date().toISOString();
-    const { data, error } = await staffService.from("business_branches").update(update)
+    if (update.name !== undefined) {
+      const { data: existingBranches, error: branchesError } = await staffService.from("branches")
+        .select("id,name").neq("id", businessBranchMatch[1]);
+      assertNoError(branchesError);
+      if (existingBranches.some(branch => branch.name.toLocaleLowerCase() === update.name.toLocaleLowerCase())) {
+        return json({ error: "A business branch with that name already exists" }, 409);
+      }
+    }
+    const { data, error } = await staffService.from("branches").update(update)
       .eq("id", businessBranchMatch[1])
-      .select("id,name,address,phone,active,created_at,updated_at").maybeSingle();
+      .select("id,name,location,is_active,created_at").maybeSingle();
     assertNoError(error);
     return data ? json(data) : json({ error: "Branch not found" }, 404);
   }

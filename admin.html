@@ -211,30 +211,28 @@
       if(userRole!=='admin')return;
       const branches=await api('/api/admin/branches');
       document.querySelector('#content').innerHTML=`<h2>Business locations</h2>
-        <p>Manage your café's real-world locations. This directory does not yet separate orders, menus, or staff by location.</p>
+        <p>Manage your café's real-world locations. Existing branch records and their identifiers are preserved.</p>
         <div class="toolbar"><button id="newBranch">Add location</button></div>
-        ${branches.length?`<table class="table"><thead><tr><th>Location</th><th>Address</th><th>Phone</th><th>Active</th><th></th></tr></thead><tbody>
-          ${branches.map(branch=>`<tr><td>${escapeHtml(branch.name)}</td><td>${escapeHtml(branch.address||'')}</td><td>${escapeHtml(branch.phone||'')}</td>
-            <td><input type="checkbox" data-branch-active="${branch.id}" ${branch.active?'checked':''} aria-label="Set ${escapeHtml(branch.name)} active"></td>
+        ${branches.length?`<table class="table"><thead><tr><th>Branch</th><th>Location</th><th>Active</th><th></th></tr></thead><tbody>
+          ${branches.map(branch=>`<tr><td>${escapeHtml(branch.name)}</td><td>${escapeHtml(branch.location||'')}</td>
+            <td><input type="checkbox" data-branch-active="${branch.id}" ${branch.is_active?'checked':''} aria-label="Set ${escapeHtml(branch.name)} active"></td>
             <td><button data-edit-branch="${branch.id}">Edit</button></td></tr>`).join('')}
         </tbody></table>`:'<div class="card">No business locations registered yet.</div>'}`;
       document.querySelector('#newBranch').onclick=async()=>{
         const name=prompt('Business branch name');if(name===null)return;
-        const address=prompt('Address','');if(address===null)return;
-        const phone=prompt('Phone','');if(phone===null)return;
-        try{await api('/api/admin/branches',{method:'POST',body:JSON.stringify({name,address,phone})});await loadBranches()}
+        const location=prompt('Location','');if(location===null)return;
+        try{await api('/api/admin/branches',{method:'POST',body:JSON.stringify({name,location})});await loadBranches()}
         catch(error){alert(error.message)}
       };
       document.querySelectorAll('[data-edit-branch]').forEach(button=>button.onclick=async()=>{
         const branch=branches.find(item=>String(item.id)===button.dataset.editBranch);
         const name=prompt('Business branch name',branch.name);if(name===null)return;
-        const address=prompt('Address',branch.address||'');if(address===null)return;
-        const phone=prompt('Phone',branch.phone||'');if(phone===null)return;
-        try{await api('/api/admin/branches/'+encodeURIComponent(branch.id),{method:'PATCH',body:JSON.stringify({name,address,phone})});await loadBranches()}
+        const location=prompt('Location',branch.location||'');if(location===null)return;
+        try{await api('/api/admin/branches/'+encodeURIComponent(branch.id),{method:'PATCH',body:JSON.stringify({name,location})});await loadBranches()}
         catch(error){alert(error.message)}
       });
       document.querySelectorAll('[data-branch-active]').forEach(input=>input.onchange=async()=>{
-        try{await api('/api/admin/branches/'+encodeURIComponent(input.dataset.branchActive),{method:'PATCH',body:JSON.stringify({active:input.checked})})}
+        try{await api('/api/admin/branches/'+encodeURIComponent(input.dataset.branchActive),{method:'PATCH',body:JSON.stringify({is_active:input.checked})})}
         catch(error){alert(error.message);await loadBranches()}
       });
     }
