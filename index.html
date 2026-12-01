@@ -475,7 +475,7 @@
           throw new Error("The café database is unavailable or not initialized. Please contact the café administrator.");
         }
         if(response.status>=500)throw new Error("The café service is temporarily unavailable. Please try again later.");
-        throw new Error(message);
+        const error=new Error(message);error.status=response.status;throw error;
       }
       return body;
     }
@@ -490,9 +490,7 @@
       setError($("#appError"),"");
       try{
         const params=new URLSearchParams(location.search);
-        const menuPromise=loadMenu();
         const branchesPromise=loadBranches();
-        menuPromise.catch(()=>{});
         branchesPromise.catch(()=>{});
         tableNumber=params.get("table");tableToken=params.get("token");
         if(tableNumber||tableToken){
@@ -525,32 +523,49 @@
         }else{
           $("#dineInChoice").querySelector("input").disabled=true;
         }
-        const orderId=params.get("orderId")||localStorage.getItem("kape-active-order");
+        const requestedOrderId=params.get("orderId");
+        const storedOrderId=localStorage.getItem("kape-active-order");
+        const orderId=requestedOrderId||storedOrderId;
         if(orderId){
-          activeOrder=await api("/api/orders/"+encodeURIComponent(orderId));
-          if(activeOrder.branch_id){
-            selectedBranchId=activeOrder.branch_id;
-            localStorage.setItem("kape-customer-branch",selectedBranchId);
+          let restoredOrder=null;
+          try{restoredOrder=await api("/api/orders/"+encodeURIComponent(orderId));}
+          catch(error){
+            if(requestedOrderId||error.status!==404)throw error;
+            localStorage.removeItem("kape-active-order");
           }
-          if(activeOrder.payment_method==="stripe"&&activeOrder.payment_status!=="paid"&&activeOrder.status==="pending"){
-            pendingCardOrder=activeOrder;
-            orderType=activeOrder.order_type;
-            await restoreCart(activeOrder,menuPromise);
-            try{
-              paymentMethods=await api("/api/payment-methods");
-              if(!paymentMethods.card)throw new Error("Online card payment is not available. Cancel this unpaid order or contact the café.");
-              await prepareCardPayment(activeOrder);showScreen(6);
-            }catch(error){
-              setError($("#paymentError"),error.message);
-              $("#payButton").disabled=true;
-              showScreen(6);
+          if(restoredOrder){
+            const staleStoredOrder=!requestedOrderId&&storedOrderId===orderId&&["completed","cancelled","rejected"].includes(restoredOrder.status);
+            if(staleStoredOrder){
+              localStorage.removeItem("kape-active-order");
+            }else{
+              activeOrder=restoredOrder;
+              if(activeOrder.branch_id){
+                selectedBranchId=activeOrder.branch_id;
+                localStorage.setItem("kape-customer-branch",selectedBranchId);
+              }
             }
-          }else{
-            cart=[];saveCart();renderConfirmation(activeOrder);showScreen(7);
           }
         }
         await branchesPromise;
         if(activeOrder?.branch_id)renderBranchPicker();
+        const menuPromise=loadMenu();
+        menuPromise.catch(()=>{});
+        if(activeOrder?.payment_method==="stripe"&&activeOrder.payment_status!=="paid"&&activeOrder.status==="pending"){
+          pendingCardOrder=activeOrder;
+          orderType=activeOrder.order_type;
+          await restoreCart(activeOrder,menuPromise);
+          try{
+            paymentMethods=await api("/api/payment-methods");
+            if(!paymentMethods.card)throw new Error("Online card payment is not available. Cancel this unpaid order or contact the café.");
+            await prepareCardPayment(activeOrder);showScreen(6);
+          }catch(error){
+            setError($("#paymentError"),error.message);
+            $("#payButton").disabled=true;
+            showScreen(6);
+          }
+        }else if(activeOrder){
+          cart=[];saveCart();renderConfirmation(activeOrder);showScreen(7);
+        }
         await menuPromise;
         renderCart();
         if(table)$("#menuTableChip").textContent="📍 TABLE "+table.table_number;
@@ -566,7 +581,8 @@
       $("#menuLoading").classList.remove("hidden");
       setError($("#menuError"),"");
       try{
-        [categories,products]=await Promise.all([api("/api/categories"),api("/api/products")]);
+        const branchQuery=selectedBranchId?"?branch_id="+encodeURIComponent(selectedBranchId):"";
+        [categories,products]=await Promise.all([api("/api/categories"),api("/api/products"+branchQuery)]);
         renderCategories();renderProducts();
       }catch(error){setError($("#menuError"),error.message);throw error;}
       finally{$("#menuLoading").classList.add("hidden");}
@@ -582,28 +598,39 @@
       $("#pickupBranchChoice").classList.toggle("hidden",Boolean(table));
       $("#pickupBranch").disabled=branches.length===0;
     }
-    $("#pickupBranch").onchange=()=>{
+    $("#pickupBranch").onchange=async()=>{
       selectedBranchId=$("#pickupBranch").value||null;
       if(selectedBranchId)localStorage.setItem("kape-customer-branch",selectedBranchId);
+      if(!table){
+        try{await loadMenu();renderCart();}
+        catch(error){setError($("#menuError"),error.message);}
+      }
     };
     function renderCategories(){
       const all=[{name:"All",icon:""}].concat(categories.map(category=>({name:category.name,icon:""})));
       $("#categories").innerHTML=all.map(category=>`<button class="category ${activeCategory===category.name?"active":""}" data-category="${escapeHtml(category.name)}">${escapeHtml(category.name)}</button>`).join("");
       $("#categories").querySelectorAll("button").forEach(button=>button.onclick=()=>{activeCategory=button.dataset.category;renderCategories();renderProducts();});
     }
+    function availableUnits(product){
+      const value=product.available_count===undefined?product.stock:product.available_count;
+      if(value===null||value===undefined||value==="")return null;
+      const count=Number(value);
+      return Number.isFinite(count)&&count>=0?Math.floor(count):null;
+    }
     function renderProducts(){
       const query=$("#search").value.trim().toLowerCase();
       const list=products.filter(product=>(activeCategory==="All"||product.category===activeCategory)&&(!query||product.name.toLowerCase().includes(query)||(product.description||"").toLowerCase().includes(query)));
       $("#productHeading").textContent=activeCategory==="All"?"Best Sellers":activeCategory;
       $("#productGrid").innerHTML=list.length?list.map(product=>{
-        const image=fallbackImage(product),available=Boolean(product.available)&&Number(product.stock)>0;
+        const image=fallbackImage(product),units=availableUnits(product),available=Boolean(product.available)&&units>0;
+        const availabilityText=units===null?"Availability unavailable":units===0?"Sold out":"";
         return `<article class="product-card" data-product="${Number(product.id)}" tabindex="0" role="button" aria-label="Customize ${escapeHtml(product.name)}">
           <img src="${escapeHtml(image)}" alt="" loading="lazy" decoding="async"><div class="info"><h3>${escapeHtml(product.name)}</h3><p>${escapeHtml(product.description||"")}</p>
-          <span class="price">${money(product.price)}</span><button class="plus" data-open-product="${Number(product.id)}" ${available?"":"disabled"} aria-label="Customize ${escapeHtml(product.name)}">${available?"+":"×"}</button></div>
+          <span class="price">${money(product.price)}</span>${availabilityText?`<span class="availability" style="display:block;font-size:12px;color:#666;margin-top:4px">${escapeHtml(availabilityText)}</span>`:""}<button class="plus" data-open-product="${Number(product.id)}" ${available?"":"disabled"} aria-label="Customize ${escapeHtml(product.name)}">${available?"+":"×"}</button></div>
         </article>`;
       }).join(""):`<div class="empty-state">${products.length?"No products match your search.":"The menu has no products yet. Please check back later."}</div>`;
       $("#productGrid").querySelectorAll("[data-product]").forEach(card=>{
-        const open=()=>{const product=products.find(item=>Number(item.id)===Number(card.dataset.product));if(product&&product.available&&Number(product.stock)>0)openProduct(product);};
+        const open=()=>{const product=products.find(item=>Number(item.id)===Number(card.dataset.product));if(product&&product.available&&availableUnits(product)>0)openProduct(product);};
         card.onclick=event=>{if(!event.target.closest("[data-open-product]"))open();};
         card.onkeydown=event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();open();}};
       });
@@ -639,13 +666,13 @@
     function updateProductTotal(){
       if(!activeProduct)return;
       const missingRequired=(activeProduct.options||[]).some(option=>option.required&&!selectedAddOns.has(Number(option.id)));
-      const stockLeft=Number(activeProduct.stock)-getProductCartCount(activeProduct.id,editingIndex);
+      const stockLeft=(availableUnits(activeProduct)??0)-getProductCartCount(activeProduct.id,editingIndex);
       $("#addCartButton").disabled=missingRequired||itemQuantity>stockLeft;
       $("#addCartButton").textContent=missingRequired?"SELECT REQUIRED ADD-ONS":"ADD TO CART · "+money(itemUnitPrice()*itemQuantity);
     }
     function changeQty(delta){
       if(!activeProduct)return;
-      const stockLeft=Number(activeProduct.stock)-getProductCartCount(activeProduct.id,editingIndex);
+      const stockLeft=(availableUnits(activeProduct)??0)-getProductCartCount(activeProduct.id,editingIndex);
       itemQuantity=Math.max(1,Math.min(stockLeft,itemQuantity+delta));
       $("#detailQty").textContent=itemQuantity;updateProductTotal();
     }
@@ -680,7 +707,7 @@
         </div><strong>${money(item.unitPrice*item.quantity)}</strong></article>`).join(""):`<div class="empty-state">Your cart is empty. Choose a product from the menu.</div>`;
       $("#cartItems").querySelectorAll("[data-qty]").forEach(button=>button.onclick=()=>{
         const index=Number(button.dataset.index),delta=Number(button.dataset.qty),item=cart[index],product=products.find(p=>Number(p.id)===item.productId);
-        if(delta>0&&product&&getProductCartCount(item.productId)>=Number(product.stock))return;
+        if(delta>0&&product&&(availableUnits(product)===null||getProductCartCount(item.productId)>=availableUnits(product)))return;
         item.quantity+=delta;if(item.quantity<=0)cart.splice(index,1);
         resetPromoAfterCartChange();saveCart();renderCart();
       });
@@ -842,6 +869,9 @@
       try{
         activeOrder=await api("/api/orders/"+encodeURIComponent(activeOrder.id));
         const status=activeOrder.status,orderNumber=activeOrder.order_number||activeOrder.id;
+        if(["completed","cancelled","rejected"].includes(status)&&localStorage.getItem("kape-active-order")===activeOrder.id){
+          localStorage.removeItem("kape-active-order");
+        }
         const steps=["pending","accepted","preparing","ready","completed"],labels=["Order received","Accepted","Being prepared","Ready for pickup","Completed"],current=steps.indexOf(status);
         const timeline=["cancelled","rejected"].includes(status)?`<div class="step done"><div class="step-dot">!</div><div><strong>Order ${escapeHtml(status)}</strong><span>Contact the café if you need help.</span></div></div>`:labels.map((label,index)=>`<div class="step ${index<=current?"done":""}"><div class="step-dot">${index<current?"✓":index+1}</div><div><strong>${label}</strong><span>${index===current?"Current status":" "}</span></div></div>`).join("");
         const items=(activeOrder.items||[]).map(item=>`<div class="row"><span>${Number(item.quantity)} × ${escapeHtml(item.name)}</span><strong>${money(Number(item.unit_price)*Number(item.quantity))}</strong></div>`).join("");

@@ -197,17 +197,20 @@
       }catch(error){alert(error.message)}
       finally{btn.disabled=false;btn.textContent='Accept selected'}
     };
+    function displayedCupCount(product){
+      if(product.available_count!==undefined)return product.available_count===null?'Not configured':String(product.available_count);
+      return String(Number(product.stock));
+    }
     async function loadProducts(){
-      const ps=await api('/api/products');
-      document.querySelector('#content').innerHTML=`<h2>Products</h2><p>Product catalog, availability and stock are shared across branches.</p><div class="toolbar"><button id="newProduct">Add product</button></div><table class="table"><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Available</th><th></th></tr></thead><tbody>${ps.map(p=>`<tr><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.category)}</td><td>₱${Number(p.price).toFixed(2)}</td><td>${Number(p.stock)}</td><td>${p.available?'Yes':'No'}</td><td><button data-edit-product="${p.id}">Edit</button>${userRole==='admin'?` <button data-delete="${p.id}">Deactivate</button>`:''}</td></tr>`).join('')}</tbody></table>`;
+      const ps=await api(branchPath('/api/products'));
+      document.querySelector('#content').innerHTML=`<h2>Products</h2><p>Available cups use this branch's recipe and ingredient inventory; other item counts use external inventory. Counts are read-only here.</p><div class="toolbar"><button id="newProduct">Add product</button></div><table class="table"><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Available cups / units · ${escapeHtml(activeBranchName())}</th><th>Available</th><th></th></tr></thead><tbody>${ps.map(p=>`<tr><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.category)}</td><td>₱${Number(p.price).toFixed(2)}</td><td>${escapeHtml(displayedCupCount(p))}</td><td>${p.available?'Yes':'No'}</td><td><button data-edit-product="${p.id}">Edit</button>${userRole==='admin'?` <button data-delete="${p.id}">Deactivate</button>`:''}</td></tr>`).join('')}</tbody></table>`;
       document.querySelector('#newProduct').onclick=async()=>{
         const name=prompt('Product name');if(!name)return;
         const category=prompt('Category (Coffee, Non-Coffee, Pastries, Meals)','Coffee');if(!category)return;
         const priceValue=prompt('Price','100');if(priceValue===null)return;
-        const stockValue=prompt('Stock','20');if(stockValue===null)return;
-        const price=Number(priceValue),stock=Number(stockValue);
-        if(!name.trim()||!Number.isFinite(price)||price<0||!Number.isInteger(stock)||stock<0){alert('Enter a name, non-negative price and whole-number stock.');return}
-        try{await api('/api/admin/products',{method:'POST',body:JSON.stringify({name,category,price,stock})});await loadProducts()}
+        const price=Number(priceValue);
+        if(!name.trim()||!Number.isFinite(price)||price<0){alert('Enter a name and non-negative price.');return}
+        try{await api('/api/admin/products',{method:'POST',body:JSON.stringify({name,category,price})});await loadProducts()}
         catch(error){alert(error.message)}
       };
       document.querySelectorAll('[data-edit-product]').forEach(button=>button.onclick=async()=>{
@@ -215,11 +218,10 @@
         const name=prompt('Product name',product.name);if(name===null)return;
         const category=prompt('Category',product.category);if(category===null)return;
         const priceValue=prompt('Price',String(product.price));if(priceValue===null)return;
-        const stockValue=prompt('Stock',String(product.stock));if(stockValue===null)return;
-        const price=Number(priceValue),stock=Number(stockValue);
-        if(!name.trim()||!Number.isFinite(price)||price<0||!Number.isInteger(stock)||stock<0){alert('Enter a name, non-negative price and whole-number stock.');return}
+        const price=Number(priceValue);
+        if(!name.trim()||!Number.isFinite(price)||price<0){alert('Enter a name and non-negative price.');return}
         try{
-          await api('/api/admin/products/'+encodeURIComponent(product.id),{method:'PATCH',body:JSON.stringify({name,category,price,stock,available:confirm('Is this product available for ordering?')})});
+          await api('/api/admin/products/'+encodeURIComponent(product.id),{method:'PATCH',body:JSON.stringify({name,category,price,available:confirm('Is this product available for ordering?')})});
           await loadProducts();
         }catch(error){alert(error.message)}
       });

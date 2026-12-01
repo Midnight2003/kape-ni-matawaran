@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import Stripe from "stripe";
 import QRCode from "qrcode";
+import { calculateAvailableCups } from "./recipe-availability.mjs";
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -175,6 +176,7 @@ async function handle(request) {
   if (method === "GET" && route === "products") {
     const category = url.searchParams.get("category");
     const search = url.searchParams.get("search");
+    const branchId = url.searchParams.get("branch_id");
     let query = service.from("products")
       .select("*,categories(name),product_sizes(*),product_options(*)")
       .order("featured", { ascending: false }).order("name");
@@ -188,11 +190,58 @@ async function handle(request) {
     if (safeSearch) query = query.or(`name.ilike.%${safeSearch}%,description.ilike.%${safeSearch}%`);
     const { data, error } = await query;
     assertNoError(error);
-    return json(data.map(product => ({
+    const products = data.map(product => ({
       ...product,
       category: product.categories?.name || "",
       sizes: product.product_sizes || [],
       options: product.product_options || [],
+    }));
+
+    if (!branchId || products.length === 0) {
+      return json(products.map(product => ({
+        ...product,
+        available_count: product.drink_id ? null : Number(product.stock),
+      })));
+    }
+
+    const drinkIds = [...new Set(products.map(product => product.drink_id).filter(Boolean))];
+    const branchPromise = requireActiveBranch(service, branchId);
+    if (drinkIds.length === 0) {
+      await branchPromise;
+      return json(products.map(product => ({ ...product, available_count: Number(product.stock) })));
+    }
+
+    const [branch, recipeResult] = await Promise.all([
+      branchPromise,
+      service.from("recipe_items")
+        .select("drink_id,ingredient_id,quantity").in("drink_id", drinkIds),
+    ]);
+    const { data: recipes, error: recipeError } = recipeResult;
+    assertNoError(recipeError);
+    const ingredientIds = [...new Set(recipes.map(item => item.ingredient_id))];
+    if (ingredientIds.length === 0) {
+      return json(products.map(product => ({
+        ...product,
+        available_count: product.drink_id ? null : Number(product.stock),
+      })));
+    }
+
+    const { data: inventory, error: inventoryError } = await service.from("branch_inventory")
+      .select("ingredient_id,current_stock")
+      .eq("branch_id", branch.id)
+      .in("ingredient_id", ingredientIds);
+    assertNoError(inventoryError);
+    const recipesByDrink = new Map();
+    for (const item of recipes) {
+      const drinkRecipe = recipesByDrink.get(item.drink_id) || [];
+      drinkRecipe.push(item);
+      recipesByDrink.set(item.drink_id, drinkRecipe);
+    }
+    return json(products.map(product => ({
+      ...product,
+      available_count: product.drink_id
+        ? calculateAvailableCups(recipesByDrink.get(product.drink_id) || [], inventory)
+        : Number(product.stock),
     })));
   }
 
@@ -589,6 +638,9 @@ async function handle(request) {
 
   if (route === "admin/products" && method === "POST") {
     const { service: staffService } = await requireStaff(request, ["admin", "staff"]);
+    if (Object.prototype.hasOwnProperty.call(body, "stock")) {
+      return json({ error: "Stock is managed by the inventory system" }, 400);
+    }
     const { data: category, error: categoryError } = await staffService.from("categories").select("id").eq("name", body.category).maybeSingle();
     assertNoError(categoryError);
     if (!category || !String(body.name || "").trim() || !Number.isFinite(Number(body.price)) || Number(body.price) < 0) {
@@ -597,7 +649,7 @@ async function handle(request) {
     const { data, error } = await staffService.from("products").insert({
       name: String(body.name).trim(), description: body.description || "", category_id: category.id,
       price: Number(body.price), image_url: body.imageUrl || null, available: body.available !== false,
-      featured: Boolean(body.featured), stock: Math.max(0, Math.floor(Number(body.stock) || 0)),
+      featured: Boolean(body.featured),
     }).select("*").single();
     assertNoError(error);
     return json(data, 201);
@@ -605,6 +657,9 @@ async function handle(request) {
   const productMatch = route.match(/^admin\/products\/(\d+)$/);
   if (productMatch && method === "PATCH") {
     const { service: staffService } = await requireStaff(request, ["admin", "staff"]);
+    if (Object.prototype.hasOwnProperty.call(body, "stock")) {
+      return json({ error: "Stock is managed by the inventory system" }, 400);
+    }
     const update = {};
     if (body.name !== undefined) {
       update.name = String(body.name).trim();
@@ -624,11 +679,6 @@ async function handle(request) {
       if (!Number.isFinite(price) || price < 0) return json({ error: "Price must be a non-negative number" }, 400);
       update.price = price;
     }
-    if (body.stock !== undefined) {
-      const stock = Number(body.stock);
-      if (!Number.isInteger(stock) || stock < 0) return json({ error: "Stock must be a non-negative integer" }, 400);
-      update.stock = stock;
-    }
     if (body.category) {
       const { data: category, error } = await staffService.from("categories").select("id").eq("name", body.category).maybeSingle();
       assertNoError(error);
@@ -642,7 +692,7 @@ async function handle(request) {
   }
   if (productMatch && method === "DELETE") {
     const { service: staffService } = await requireStaff(request, ["admin"]);
-    const { data, error } = await staffService.from("products").update({ available: false, stock: 0 })
+    const { data, error } = await staffService.from("products").update({ available: false })
       .eq("id", Number(productMatch[1])).select("id").maybeSingle();
     assertNoError(error);
     return data ? json({ deleted: true }) : json({ error: "Product not found" }, 404);

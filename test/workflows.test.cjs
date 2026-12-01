@@ -304,6 +304,34 @@ test("stock validation aggregates duplicate product lines before reserving inven
   assert.equal(db.prepare("SELECT stock FROM products WHERE id=4").get().stock, initialStock);
 });
 
+test("product administration leaves stock to the inventory system", async () => {
+  const originalStock = db.prepare("SELECT stock FROM products WHERE id=1").get().stock;
+  const patched = await request("/api/admin/products/1", {
+    method: "PATCH",
+    body: JSON.stringify({ stock: originalStock + 5 }),
+  });
+  assert.equal(patched.status, 400);
+  assert.match(patched.body.error, /managed by the inventory system/i);
+  assert.equal(db.prepare("SELECT stock FROM products WHERE id=1").get().stock, originalStock);
+
+  const rejectedCreate = await request("/api/admin/products", {
+    method: "POST",
+    body: JSON.stringify({ name: "Stocked item", category: "Coffee", price: 5, stock: 10 }),
+  });
+  assert.equal(rejectedCreate.status, 400);
+  assert.equal(db.prepare("SELECT COUNT(*) count FROM products WHERE name='Stocked item'").get().count, 0);
+
+  const created = await request("/api/admin/products", {
+    method: "POST",
+    body: JSON.stringify({ name: "Externally stocked item", category: "Coffee", price: 5 }),
+  });
+  assert.equal(created.status, 201);
+  db.prepare("UPDATE products SET stock=7 WHERE id=?").run(created.body.id);
+  const deactivated = await request(`/api/admin/products/${created.body.id}`, { method: "DELETE" });
+  assert.equal(deactivated.status, 200);
+  assert.equal(db.prepare("SELECT stock FROM products WHERE id=?").get(created.body.id).stock, 7);
+});
+
 test("accepting a cash order marks it paid without settling card payments", async () => {
   const created = await createTakeoutOrder(2);
   assert.equal(created.status, 201);
