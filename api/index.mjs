@@ -448,6 +448,55 @@ async function handle(request) {
     return json({ totalOrders, activeOrders, totalSales: paid.reduce((sum, row) => sum + Number(row.total), 0) });
   }
 
+  if (route === "admin/branches" && method === "GET") {
+    const { service: staffService } = await requireStaff(request, ["admin"]);
+    const { data, error } = await staffService.from("business_branches")
+      .select("id,name,address,phone,active,created_at,updated_at").order("name");
+    assertNoError(error);
+    return json(data);
+  }
+  if (route === "admin/branches" && method === "POST") {
+    const { service: staffService } = await requireStaff(request, ["admin"]);
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const address = typeof body.address === "string" ? body.address.trim() : "";
+    const phone = typeof body.phone === "string" ? body.phone.trim() : "";
+    if (!name || name.length > 120 || address.length > 500 || phone.length > 40
+      || (body.address !== undefined && typeof body.address !== "string")
+      || (body.phone !== undefined && typeof body.phone !== "string")
+      || (body.active !== undefined && typeof body.active !== "boolean")) {
+      return json({ error: "Provide a branch name (up to 120 characters), address (up to 500 characters), and phone (up to 40 characters)" }, 400);
+    }
+    const { data, error } = await staffService.from("business_branches").insert({
+      name, address, phone, active: body.active ?? true,
+    }).select("id,name,address,phone,active,created_at,updated_at").single();
+    assertNoError(error);
+    return json(data, 201);
+  }
+  const businessBranchMatch = route.match(/^admin\/branches\/(\d+)$/);
+  if (businessBranchMatch && method === "PATCH") {
+    const { service: staffService } = await requireStaff(request, ["admin"]);
+    const update = {};
+    for (const [source, target, limit] of [["name", "name", 120], ["address", "address", 500], ["phone", "phone", 40]]) {
+      if (body[source] === undefined) continue;
+      if (typeof body[source] !== "string" || (source === "name" && !body[source].trim())
+        || body[source].trim().length > limit) {
+        return json({ error: `${source} must be text with at most ${limit} characters${source === "name" ? " and cannot be empty" : ""}` }, 400);
+      }
+      update[target] = body[source].trim();
+    }
+    if (body.active !== undefined) {
+      if (typeof body.active !== "boolean") return json({ error: "active must be a boolean" }, 400);
+      update.active = body.active;
+    }
+    if (Object.keys(update).length === 0) return json({ error: "Provide at least one branch field to update" }, 400);
+    update.updated_at = new Date().toISOString();
+    const { data, error } = await staffService.from("business_branches").update(update)
+      .eq("id", businessBranchMatch[1])
+      .select("id,name,address,phone,active,created_at,updated_at").maybeSingle();
+    assertNoError(error);
+    return data ? json(data) : json({ error: "Branch not found" }, 404);
+  }
+
   if (route === "admin/tables" && method === "GET") {
     const { service: staffService } = await requireStaff(request, ["admin", "staff"]);
     const { data, error } = await staffService.from("tables").select("*").order("table_number");
@@ -600,57 +649,6 @@ async function handle(request) {
       return { table: table.table_number, dataUrl: await QRCode.toDataURL(target, { width: 300, margin: 1 }) };
     }));
     return json(codes);
-  }
-
-  if (route === "admin/branch-info" && method === "GET") {
-    const { service: staffService } = await requireStaff(request, ["admin"]);
-    
-    // Get database statistics
-    const [
-      { count: productsCount },
-      { count: categoriesCount },
-      { count: tablesCount },
-      { count: ordersCount }
-    ] = await Promise.all([
-      staffService.from("products").select("*", { count: "exact", head: true }),
-      staffService.from("categories").select("*", { count: "exact", head: true }),
-      staffService.from("tables").select("*", { count: "exact", head: true }),
-      staffService.from("orders").select("*", { count: "exact", head: true })
-    ]);
-
-    const supabaseUrl = process.env.SUPABASE_URL || "";
-    const urlMatch = supabaseUrl.match(/https:\/\/([^.]+)\.supabase\.co/);
-    const projectRef = urlMatch ? urlMatch[1] : "unknown";
-    
-    // Extract region from URL or use default
-    const region = process.env.SUPABASE_REGION || "auto";
-    
-    return json({
-      current: {
-        name: process.env.BRANCH_NAME || "Production",
-        database: projectRef,
-        region: region,
-        url: supabaseUrl
-      },
-      stats: {
-        products: productsCount || 0,
-        categories: categoriesCount || 0,
-        tables: tablesCount || 0,
-        orders: ordersCount || 0
-      },
-      branches: [
-        { name: "Production", purpose: "Live customer-facing system", active: true },
-        { name: "Staging", purpose: "Testing before deployment", active: false },
-        { name: "Development", purpose: "Development and testing", active: false }
-      ]
-    });
-  }
-
-  if (route === "admin/switch-branch" && method === "POST") {
-    await requireStaff(request, ["admin"]);
-    return json({ 
-      error: "Branch switching requires environment configuration. Update SUPABASE_URL and SUPABASE keys in your deployment settings to switch branches." 
-    }, 501);
   }
 
   return json({ error: "Not found" }, 404);

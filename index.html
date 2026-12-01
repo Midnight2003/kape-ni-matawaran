@@ -484,9 +484,9 @@
     async function initialize(){
       setError($("#appError"),"");
       try{
-        const health=await api("/api/health");
-        if(!health.ready)throw new Error(health.error||"The café database is unavailable or not initialized.");
         const params=new URLSearchParams(location.search);
+        const menuPromise=loadMenu();
+        menuPromise.catch(()=>{});
         tableNumber=params.get("table");tableToken=params.get("token");
         if(tableNumber||tableToken){
           if(!tableNumber||!tableToken)setError($("#appError"),"This table QR code is incomplete. Ask staff for a current QR code.");
@@ -521,7 +521,7 @@
           if(activeOrder.payment_method==="stripe"&&activeOrder.payment_status!=="paid"&&activeOrder.status==="pending"){
             pendingCardOrder=activeOrder;
             orderType=activeOrder.order_type;
-            await restoreCart(activeOrder);
+            await restoreCart(activeOrder,menuPromise);
             try{
               paymentMethods=await api("/api/payment-methods");
               if(!paymentMethods.card)throw new Error("Online card payment is not available. Cancel this unpaid order or contact the café.");
@@ -535,7 +535,7 @@
             cart=[];saveCart();renderConfirmation(activeOrder);showScreen(7);
           }
         }
-        await loadMenu();
+        await menuPromise;
         renderCart();
         if(table)$("#menuTableChip").textContent="📍 TABLE "+table.table_number;
         if(!params.get("orderId")&&!localStorage.getItem("kape-active-order"))showScreen(1);
@@ -566,7 +566,7 @@
       $("#productGrid").innerHTML=list.length?list.map(product=>{
         const image=fallbackImage(product),available=Boolean(product.available)&&Number(product.stock)>0;
         return `<article class="product-card" data-product="${Number(product.id)}" tabindex="0" role="button" aria-label="Customize ${escapeHtml(product.name)}">
-          <img src="${escapeHtml(image)}" alt=""><div class="info"><h3>${escapeHtml(product.name)}</h3><p>${escapeHtml(product.description||"")}</p>
+          <img src="${escapeHtml(image)}" alt="" loading="lazy" decoding="async"><div class="info"><h3>${escapeHtml(product.name)}</h3><p>${escapeHtml(product.description||"")}</p>
           <span class="price">${money(product.price)}</span><button class="plus" data-open-product="${Number(product.id)}" ${available?"":"disabled"} aria-label="Customize ${escapeHtml(product.name)}">${available?"+":"×"}</button></div>
         </article>`;
       }).join(""):`<div class="empty-state">${products.length?"No products match your search.":"The menu has no products yet. Please check back later."}</div>`;
@@ -641,7 +641,7 @@
       $("#dineInChoice").classList.toggle("selected",activeType==="dine-in");
       $("#takeoutChoice").classList.toggle("selected",activeType==="takeout");
       $("#cartItems").innerHTML=cart.length?cart.map((item,index)=>`
-        <article class="order-card"><img src="${escapeHtml(item.image)}" alt=""><div>
+        <article class="order-card"><img src="${escapeHtml(item.image)}" alt="" loading="lazy" decoding="async"><div>
           <h3>${escapeHtml(item.name)}</h3><p>${escapeHtml(customizationText(item))}</p>
           <div class="qty-box"><button data-qty="-1" data-index="${index}" aria-label="Decrease quantity">−</button><span>${item.quantity}</span><button data-qty="1" data-index="${index}" aria-label="Increase quantity">+</button></div>
           <button class="remove-item" data-remove="${index}">Remove</button>
@@ -822,8 +822,8 @@
       }catch(error){$("#trackingContent").innerHTML=`<div class="inline-error">${escapeHtml(error.message)}</div><button class="full-button" onclick="loadTracking()">RETRY</button>`;}
     }
     function backToMenu(){showScreen(2);}
-    async function restoreCart(order){
-      await loadMenu();
+    async function restoreCart(order,menuPromise){
+      await menuPromise;
       cart=(order.items||[]).map(item=>{
         let customization=item.customizations||{};
         if(typeof customization==="string"){try{customization=JSON.parse(customization);}catch{customization={};}}

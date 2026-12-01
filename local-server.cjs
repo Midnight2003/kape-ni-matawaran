@@ -21,6 +21,11 @@ db.exec(`
     token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS categories (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, sort_order INTEGER DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS business_branches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT COLLATE NOCASE UNIQUE NOT NULL,
+    address TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS products (
     id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, description TEXT, category_id INTEGER REFERENCES categories(id),
     price REAL NOT NULL CHECK(price >= 0), image_url TEXT, available INTEGER NOT NULL DEFAULT 1,
@@ -263,8 +268,10 @@ function changeOrderStatus(orderId,status,actorId,role,allowPaymentCancellation=
         SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE order_id=? AND product_id=products.id
       ) WHERE id IN (SELECT product_id FROM order_items WHERE order_id=?)`).run(orderId,orderId);
     }
+    const paymentStatus=status==="cancelled"?"failed"
+      :status==="accepted"&&order.payment_status==="unpaid"&&order.payment_method==="cash"?"paid":order.payment_status;
     db.prepare("UPDATE orders SET status=?,payment_status=?,updated_at=? WHERE id=?")
-      .run(status,status==="cancelled"?"failed":order.payment_status,now,orderId);
+      .run(status,paymentStatus,now,orderId);
     db.prepare("INSERT INTO order_status_history (order_id,status,changed_by,changed_at) VALUES (?,?,?,?)")
       .run(orderId,status,actorId||null,now);
     db.exec("COMMIT");
@@ -357,7 +364,7 @@ const server=http.createServer(async(req,res)=>{
     }
     if(method==="GET"&&url.pathname==="/api/orders") {
       const auth=requireAuth(req,res,['staff','admin','kitchen']); if(!auth)return;
-      const rows=db.prepare("SELECT o.*,t.table_number FROM orders o LEFT JOIN tables t ON t.id=o.table_id ORDER BY o.created_at DESC").all();
+      const rows=db.prepare("SELECT o.*,t.table_number FROM orders o LEFT JOIN tables t ON t.id=o.table_id ORDER BY o.created_at DESC LIMIT 100").all();
       return sendJson(res,200,rows.map(r=>({...r,items:db.prepare("SELECT * FROM order_items WHERE order_id=?").all(r.id)})));
     }
     const orderMatch=url.pathname.match(/^\/api\/orders\/([^/]+)$/);
@@ -459,6 +466,53 @@ const server=http.createServer(async(req,res)=>{
       const active=db.prepare("SELECT COUNT(*) count FROM orders WHERE status IN ('pending','accepted','preparing')").get().count;
       const sales=db.prepare("SELECT COALESCE(SUM(total),0) sales FROM orders WHERE payment_status='paid'").get().sales;
       return sendJson(res,200,{totalOrders,activeOrders:active,totalSales:sales});
+    }
+    if(method==="GET"&&url.pathname==="/api/admin/branches") {
+      const auth=requireAuth(req,res,['admin']); if(!auth)return;
+      return sendJson(res,200,db.prepare("SELECT * FROM business_branches ORDER BY name").all());
+    }
+    if(method==="POST"&&url.pathname==="/api/admin/branches") {
+      const auth=requireAuth(req,res,['admin']); if(!auth)return;
+      const body=await readJson(req);
+      const name=typeof body.name==="string"?body.name.trim():"";
+      const address=typeof body.address==="string"?body.address.trim():"";
+      const phone=typeof body.phone==="string"?body.phone.trim():"";
+      if(!name||name.length>120||address.length>500||phone.length>40
+        ||(body.address!==undefined&&typeof body.address!=="string")
+        ||(body.phone!==undefined&&typeof body.phone!=="string")
+        ||(body.active!==undefined&&typeof body.active!=="boolean")) {
+        return sendJson(res,400,{error:"Provide a branch name (up to 120 characters), address (up to 500 characters), and phone (up to 40 characters)"});
+      }
+      if(db.prepare("SELECT 1 FROM business_branches WHERE name=? COLLATE NOCASE").get(name)) {
+        return sendJson(res,409,{error:"A business branch with that name already exists"});
+      }
+      const now=new Date().toISOString();
+      const result=db.prepare(`INSERT INTO business_branches (name,address,phone,active,created_at,updated_at)
+        VALUES (?,?,?,?,?,?)`).run(name,address,phone,body.active===false?0:1,now,now);
+      return sendJson(res,201,db.prepare("SELECT * FROM business_branches WHERE id=?").get(Number(result.lastInsertRowid)));
+    }
+    const businessBranchMatch=url.pathname.match(/^\/api\/admin\/branches\/(\d+)$/);
+    if(method==="PATCH"&&businessBranchMatch) {
+      const auth=requireAuth(req,res,['admin']); if(!auth)return;
+      const body=await readJson(req),existing=db.prepare("SELECT * FROM business_branches WHERE id=?").get(Number(businessBranchMatch[1]));
+      if(!existing) return sendJson(res,404,{error:"Branch not found"});
+      if(body.name===undefined&&body.address===undefined&&body.phone===undefined&&body.active===undefined) {
+        return sendJson(res,400,{error:"Provide at least one branch field to update"});
+      }
+      const name=body.name===undefined?existing.name:(typeof body.name==="string"?body.name.trim():"");
+      const address=body.address===undefined?existing.address:(typeof body.address==="string"?body.address.trim():null);
+      const phone=body.phone===undefined?existing.phone:(typeof body.phone==="string"?body.phone.trim():null);
+      if(!name||name.length>120||address===null||address.length>500||phone===null||phone.length>40
+        ||(body.active!==undefined&&typeof body.active!=="boolean")) {
+        return sendJson(res,400,{error:"Branch name, address, or phone is invalid"});
+      }
+      if(db.prepare("SELECT 1 FROM business_branches WHERE name=? COLLATE NOCASE AND id<>?").get(name,existing.id)) {
+        return sendJson(res,409,{error:"A business branch with that name already exists"});
+      }
+      const active=body.active===undefined?existing.active:(body.active?1:0);
+      db.prepare("UPDATE business_branches SET name=?,address=?,phone=?,active=?,updated_at=? WHERE id=?")
+        .run(name,address,phone,active,new Date().toISOString(),existing.id);
+      return sendJson(res,200,db.prepare("SELECT * FROM business_branches WHERE id=?").get(existing.id));
     }
     if(method==="GET"&&url.pathname==="/api/admin/tables") {
       const auth=requireAuth(req,res,['admin','staff']); if(!auth)return;

@@ -213,9 +213,10 @@ test("stock validation aggregates duplicate product lines before reserving inven
   assert.equal(db.prepare("SELECT stock FROM products WHERE id=4").get().stock, initialStock);
 });
 
-test("staff status changes follow the order state machine", async () => {
+test("accepting a cash order marks it paid without settling card payments", async () => {
   const created = await createTakeoutOrder(2);
   assert.equal(created.status, 201);
+  assert.equal(created.body.payment_status, "unpaid");
 
   const skipped = await request(`/api/orders/${created.body.id}`, {
     method: "PATCH",
@@ -229,6 +230,25 @@ test("staff status changes follow the order state machine", async () => {
   });
   assert.equal(accepted.status, 200);
   assert.equal(accepted.body.status, "accepted");
+  assert.equal(accepted.body.payment_status, "paid");
+
+  const pendingPayment = await createTakeoutOrder(2);
+  db.prepare("UPDATE orders SET payment_status='pending' WHERE id=?").run(pendingPayment.body.id);
+  const acceptedWithPendingPayment = await request(`/api/orders/${pendingPayment.body.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ status: "accepted" }),
+  });
+  assert.equal(acceptedWithPendingPayment.status, 200);
+  assert.equal(acceptedWithPendingPayment.body.payment_status, "pending");
+
+  const unpaidCard = await createTakeoutOrder(2);
+  db.prepare("UPDATE orders SET payment_method='stripe' WHERE id=?").run(unpaidCard.body.id);
+  const acceptedWithUnpaidCard = await request(`/api/orders/${unpaidCard.body.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ status: "accepted" }),
+  });
+  assert.equal(acceptedWithUnpaidCard.status, 200);
+  assert.equal(acceptedWithUnpaidCard.body.payment_status, "unpaid");
 });
 
 test("rejecting an unpaid order returns its reserved stock", async () => {
@@ -264,4 +284,46 @@ test("health reports a clear error when a required database table is missing", a
   assert.equal(health.status, 503);
   assert.equal(health.body.ready, false);
   assert.match(health.body.error, /database is unavailable or missing required tables/i);
+});
+
+test("admins can create, edit, list, and deactivate business locations", async () => {
+  const unauthenticated = await request("/api/admin/branches", { headers: { authorization: "" } });
+  assert.equal(unauthenticated.status, 401);
+
+  const initial = await request("/api/admin/branches");
+  assert.equal(initial.status, 200);
+  assert.deepEqual(initial.body, []);
+
+  const invalid = await request("/api/admin/branches", {
+    method: "POST",
+    body: JSON.stringify({ name: " " }),
+  });
+  assert.equal(invalid.status, 400);
+
+  const created = await request("/api/admin/branches", {
+    method: "POST",
+    body: JSON.stringify({ name: "North Branch", address: "12 Main Street", phone: "555-0123" }),
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.name, "North Branch");
+  assert.equal(created.body.active, 1);
+
+  const duplicate = await request("/api/admin/branches", {
+    method: "POST",
+    body: JSON.stringify({ name: "north branch" }),
+  });
+  assert.equal(duplicate.status, 409);
+
+  const updated = await request(`/api/admin/branches/${created.body.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ address: "34 New Avenue", active: false }),
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.address, "34 New Avenue");
+  assert.equal(updated.body.active, 0);
+
+  const listed = await request("/api/admin/branches");
+  assert.equal(listed.body.length, 1);
+  assert.equal(listed.body[0].name, "North Branch");
+  assert.equal(listed.body[0].active, 0);
 });
