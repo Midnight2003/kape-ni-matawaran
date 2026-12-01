@@ -303,9 +303,34 @@ const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,"http://localhost");
   const method=req.method;
   try {
+    if(method==="GET"&&url.pathname==="/api/health") {
+      try {
+        const existing=new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row=>row.name));
+        const required=["categories","products","product_sizes","product_options","tables","promotions","orders","order_items","payments","order_status_history"];
+        const missing=required.filter(name=>!existing.has(name));
+        if(missing.length) throw new Error("Missing required tables: "+missing.join(", "));
+        return sendJson(res,200,{ready:true});
+      } catch(error) {
+        console.error("Local database health check failed",error);
+        return sendJson(res,503,{ready:false,error:"The local café database is unavailable or missing required tables. Restore the database and restart the app."});
+      }
+    }
     if(method==="GET"&&url.pathname==="/api/tables/validate") {
       const table=validateTable(url.searchParams.get("number"),url.searchParams.get("token"));
       return table ? sendJson(res,table.active?200:410,{valid:Boolean(table.active),table}) : sendJson(res,404,{valid:false,error:"Table not found"});
+    }
+    if(method==="GET"&&url.pathname==="/api/tables/qr") {
+      const number=url.searchParams.get("number"),token=url.searchParams.get("token");
+      const table=validateTable(number,token);
+      if(!table) return sendJson(res,404,{error:"Invalid table QR code"});
+      if(!table.active) return sendJson(res,410,{error:"This table is not accepting orders"});
+      const protocol=(req.headers["x-forwarded-proto"]|| (req.socket.encrypted?"https":"http")).split(",")[0].trim();
+      const host=req.headers["x-forwarded-host"]||req.headers.host;
+      if(!host) return sendJson(res,503,{error:"Cannot determine the application address to create the table QR code"});
+      const target=new URL("/",`${protocol}://${host}`);
+      target.searchParams.set("table",table.table_number);
+      target.searchParams.set("token",table.qr_token);
+      return sendJson(res,200,{table:table.table_number,dataUrl:await QRCode.toDataURL(target.href,{width:300,margin:1})});
     }
     if(method==="GET"&&url.pathname==="/api/categories") {
       return sendJson(res,200,db.prepare("SELECT * FROM categories ORDER BY sort_order,name").all());

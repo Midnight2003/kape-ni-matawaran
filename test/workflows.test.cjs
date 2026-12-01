@@ -111,6 +111,20 @@ after(async () => {
   if (tempDirectory) fs.rmSync(tempDirectory, { recursive: true, force: true });
 });
 
+test("health and table QR endpoints report database readiness and active table QR data", async () => {
+  const health = await request("/api/health");
+  assert.equal(health.status, 200);
+  assert.deepEqual(health.body, { ready: true });
+
+  const qr = await request(`/api/tables/qr?number=05&token=${encodeURIComponent(tableToken)}`);
+  assert.equal(qr.status, 200);
+  assert.equal(qr.body.table, "05");
+  assert.match(qr.body.dataUrl, /^data:image\/png;base64,/);
+
+  const invalid = await request("/api/tables/qr?number=05&token=not-a-table-token");
+  assert.equal(invalid.status, 404);
+});
+
 test("dine-in requires the exact active table QR token", async () => {
   const missingToken = await request("/api/tables/validate?number=05");
   assert.equal(missingToken.status, 404);
@@ -132,6 +146,8 @@ test("dine-in requires the exact active table QR token", async () => {
   const inactive = await request(`/api/tables/validate?number=05&token=${encodeURIComponent(tableToken)}`);
   assert.equal(inactive.status, 410);
   assert.equal(inactive.body.valid, false);
+  const inactiveQr = await request(`/api/tables/qr?number=05&token=${encodeURIComponent(tableToken)}`);
+  assert.equal(inactiveQr.status, 410);
   await request(`/api/admin/tables/${table.id}`, {
     method: "PATCH",
     body: JSON.stringify({ active: true }),
@@ -240,4 +256,12 @@ test("cancelling an unpaid order restores its reserved stock", async () => {
   assert.equal(cancelled.status, 200);
   assert.equal(cancelled.body.status, "cancelled");
   assert.equal(db.prepare("SELECT stock FROM products WHERE id=2").get().stock, beforeStock);
+});
+
+test("health reports a clear error when a required database table is missing", async () => {
+  db.exec("DROP TABLE order_status_history");
+  const health = await request("/api/health");
+  assert.equal(health.status, 503);
+  assert.equal(health.body.ready, false);
+  assert.match(health.body.error, /database is unavailable or missing required tables/i);
 });

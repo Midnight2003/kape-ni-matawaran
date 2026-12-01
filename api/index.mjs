@@ -12,7 +12,9 @@ function clients() {
   const url = process.env.SUPABASE_URL;
   const secretKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
   const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY;
-  if (!url || !secretKey || !publishableKey) throw new Error("Supabase environment variables are not configured");
+  if (!url || !secretKey || !publishableKey) {
+    throw Object.assign(new Error("Database service is not configured for this deployment. Configure the required Supabase environment variables."), { status: 503 });
+  }
   const service = createClient(url, secretKey, { auth: { persistSession: false, autoRefreshToken: false } });
   const publicClient = createClient(url, publishableKey, { auth: { persistSession: false, autoRefreshToken: false } });
   return { service, publicClient };
@@ -20,10 +22,14 @@ function clients() {
 
 function assertNoError(error) {
   if (!error) return;
-  const status = error.code === "23505" ? 409
+  const missingRelation = error.code === "42P01" || error.code === "PGRST205";
+  const status = missingRelation ? 503 : error.code === "23505" ? 409
     : ["P0001", "22P02", "22003", "22023", "23503", "23514"].includes(error.code) ? 400
       : 500;
-  throw Object.assign(new Error(error.message), { status });
+  const message = missingRelation
+    ? "The database schema is not initialized. Apply the existing Supabase migrations."
+    : error.message;
+  throw Object.assign(new Error(message), { status });
 }
 
 async function getOrder(service, id) {
@@ -111,12 +117,19 @@ async function handle(request) {
   if (method === "GET" && route === "health") {
     try {
       const { service } = clients();
-      const { error } = await service.from("categories").select("id").limit(1);
-      assertNoError(error);
+      const requiredTables = ["categories", "products", "product_sizes", "product_options", "tables",
+        "promotions", "orders", "order_items", "payments", "order_status_history"];
+      const checks = await Promise.all(requiredTables.map(table => service.from(table).select("id").limit(1)));
+      for (const { error } of checks) assertNoError(error);
       return json({ ready: true });
     } catch (error) {
       console.error("API health check failed", error);
-      return json({ ready: false }, 503);
+      const message = error.message.includes("not configured")
+        ? error.message
+        : error.message.includes("schema is not initialized")
+          ? error.message
+          : "The café database is unavailable. Check the Supabase connection and required migrations.";
+      return json({ ready: false, error: message }, 503);
     }
   }
 
@@ -162,6 +175,27 @@ async function handle(request) {
     if (!data) return json({ valid: false, error: "Invalid table QR code" }, 404);
     if (!data.active) return json({ valid: false, error: "This table is not accepting orders" }, 410);
     return json({ valid: true, table: data });
+  }
+
+  if (method === "GET" && route === "tables/qr") {
+    const number = url.searchParams.get("number");
+    const token = url.searchParams.get("token");
+    if (!number || !token) return json({ error: "Scan a valid table QR code or choose takeout" }, 400);
+    const { data: table, error } = await service.from("tables").select("table_number,qr_token,active")
+      .eq("table_number", number).eq("qr_token", token).maybeSingle();
+    assertNoError(error);
+    if (!table) return json({ error: "Invalid table QR code" }, 404);
+    if (!table.active) return json({ error: "This table is not accepting orders" }, 410);
+    const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
+    if (!host) throw Object.assign(new Error("Cannot determine the application address to create the table QR code"), { status: 503 });
+    const protocol = (request.headers.get("x-forwarded-proto") || "https").split(",")[0].trim();
+    const target = new URL("/", `${protocol}://${host}`);
+    target.searchParams.set("table", table.table_number);
+    target.searchParams.set("token", table.qr_token);
+    return json({
+      table: table.table_number,
+      dataUrl: await QRCode.toDataURL(target.href, { width: 300, margin: 1 }),
+    });
   }
 
   if (method === "GET" && route === "promotions/validate") {
