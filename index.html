@@ -159,6 +159,8 @@
       letter-spacing:.8px;
     }
     .mini-label { font-size:8px; color:#9a8067; font-family:Arial,sans-serif; margin-top:-8px; }
+    .branch-picker { width:min(280px,100%); margin:0 auto 12px; text-align:left; color:#6f5b49; font:10px Arial,sans-serif; }
+    .branch-picker select { width:100%; margin-top:5px; padding:9px 10px; border:1px solid #d6b58c; border-radius:8px; background:#fff; color:#251d17; }
     .primary {
       width:220px;
       height:38px;
@@ -354,6 +356,9 @@
       <p class="tagline" id="welcomeTagline">Choose dine-in or takeout</p>
       <div class="table-box hidden" id="tableBox"></div>
       <p class="welcome-copy" id="welcomeCopy">Scan the QR code at your table to order dine-in, or choose takeout.</p>
+      <label class="branch-picker" id="pickupBranchChoice">Pickup location
+        <select id="pickupBranch" aria-label="Choose a pickup branch"></select>
+      </label>
       <div class="qr hidden" id="qrWrap"><img id="tableQr" alt="QR code for this registered table" style="width:100%;height:100%;object-fit:contain"></div>
       <div class="mini-label hidden" id="qrLabel">Scan to open this table's menu</div>
       <button class="primary" id="dineInStart" onclick="startDineIn()" disabled>SCAN A TABLE QR TO DINE IN</button>
@@ -452,7 +457,7 @@
     const $=selector=>document.querySelector(selector);
     const money=value=>"₱"+Number(value||0).toFixed(2);
     const defaultImages={coffee:"https://images.unsplash.com/photo-1572442388796-11668a67e53d?auto=format&fit=crop&w=700&q=80",pastry:"https://images.unsplash.com/photo-1555507036-ab1f4038808a?auto=format&fit=crop&w=700&q=80",meal:"https://images.unsplash.com/photo-1528736235302-52922df5c122?auto=format&fit=crop&w=700&q=80",other:"https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=700&q=80"};
-    let categories=[],products=[],cart=[],activeCategory="All",orderType="takeout",tableNumber=null,tableToken=null,table=null;
+    let categories=[],products=[],cart=[],activeCategory="All",orderType="takeout",tableNumber=null,tableToken=null,table=null,branches=[],selectedBranchId=localStorage.getItem("kape-customer-branch");
     let activeProduct=null,editingIndex=-1,selectedSizeId=null,selectedTemperature="Hot",selectedAddOns=new Set(),itemQuantity=1;
     let discount=0,promoCode="",paymentMethods=null,selectedPayment="cash",activeOrder=null,pendingCardOrder=null,stripe=null,stripeElements=null,stripePaymentElement=null;
     try { cart=JSON.parse(localStorage.getItem("kape-cart")||"[]"); if(!Array.isArray(cart))cart=[]; } catch { cart=[]; }
@@ -486,7 +491,9 @@
       try{
         const params=new URLSearchParams(location.search);
         const menuPromise=loadMenu();
+        const branchesPromise=loadBranches();
         menuPromise.catch(()=>{});
+        branchesPromise.catch(()=>{});
         tableNumber=params.get("table");tableToken=params.get("token");
         if(tableNumber||tableToken){
           if(!tableNumber||!tableToken)setError($("#appError"),"This table QR code is incomplete. Ask staff for a current QR code.");
@@ -494,6 +501,9 @@
             const validation=await api("/api/tables/validate?number="+encodeURIComponent(tableNumber)+"&token="+encodeURIComponent(tableToken));
             if(!validation.valid)throw new Error(validation.error||"This table is unavailable.");
             table=validation.table;
+            selectedBranchId=table.branch_id;
+            localStorage.setItem("kape-customer-branch",selectedBranchId);
+            renderBranchPicker();
             orderType="dine-in";
             $("#dineInChoice").querySelector("input").checked=true;
             $("#takeoutChoice").querySelector("input").checked=false;
@@ -518,6 +528,10 @@
         const orderId=params.get("orderId")||localStorage.getItem("kape-active-order");
         if(orderId){
           activeOrder=await api("/api/orders/"+encodeURIComponent(orderId));
+          if(activeOrder.branch_id){
+            selectedBranchId=activeOrder.branch_id;
+            localStorage.setItem("kape-customer-branch",selectedBranchId);
+          }
           if(activeOrder.payment_method==="stripe"&&activeOrder.payment_status!=="paid"&&activeOrder.status==="pending"){
             pendingCardOrder=activeOrder;
             orderType=activeOrder.order_type;
@@ -535,9 +549,12 @@
             cart=[];saveCart();renderConfirmation(activeOrder);showScreen(7);
           }
         }
+        await branchesPromise;
+        if(activeOrder?.branch_id)renderBranchPicker();
         await menuPromise;
         renderCart();
         if(table)$("#menuTableChip").textContent="📍 TABLE "+table.table_number;
+        else if(selectedBranchId)$("#menuTableChip").textContent="📍 "+(branches.find(branch=>branch.id===selectedBranchId)?.name||"TAKEOUT");
         if(!params.get("orderId")&&!localStorage.getItem("kape-active-order"))showScreen(1);
       }catch(error){
         setError($("#appError"),error.message);
@@ -554,6 +571,21 @@
       }catch(error){setError($("#menuError"),error.message);throw error;}
       finally{$("#menuLoading").classList.add("hidden");}
     }
+    async function loadBranches(){
+      branches=await api("/api/branches");
+      if(!branches.some(branch=>branch.id===selectedBranchId))selectedBranchId=branches.find(branch=>branch.name.toLowerCase()==="main branch")?.id||branches[0]?.id||null;
+      if(selectedBranchId)localStorage.setItem("kape-customer-branch",selectedBranchId);
+      renderBranchPicker();
+    }
+    function renderBranchPicker(){
+      $("#pickupBranch").innerHTML=branches.length?branches.map(branch=>`<option value="${escapeHtml(branch.id)}" ${branch.id===selectedBranchId?"selected":""}>${escapeHtml(branch.name)}${branch.location?" · "+escapeHtml(branch.location):""}</option>`).join(""):'<option value="">No active branches available</option>';
+      $("#pickupBranchChoice").classList.toggle("hidden",Boolean(table));
+      $("#pickupBranch").disabled=branches.length===0;
+    }
+    $("#pickupBranch").onchange=()=>{
+      selectedBranchId=$("#pickupBranch").value||null;
+      if(selectedBranchId)localStorage.setItem("kape-customer-branch",selectedBranchId);
+    };
     function renderCategories(){
       const all=[{name:"All",icon:""}].concat(categories.map(category=>({name:category.name,icon:""})));
       $("#categories").innerHTML=all.map(category=>`<button class="category ${activeCategory===category.name?"active":""}" data-category="${escapeHtml(category.name)}">${escapeHtml(category.name)}</button>`).join("");
@@ -682,7 +714,8 @@
     async function openCheckout(){
       if(!cart.length)return;
       if(orderType==="dine-in"&&!table){setError($("#appError"),"Scan an active table QR code before choosing dine-in.");return;}
-      setError($("#checkoutError"),"");$("#checkoutType").textContent=orderType==="dine-in"?"Table "+table.table_number+" · Dine in":"Takeout / pick-up";
+      if(orderType==="takeout"&&!selectedBranchId){setError($("#appError"),"Choose a pickup branch before ordering.");return;}
+      setError($("#checkoutError"),"");$("#checkoutType").textContent=orderType==="dine-in"?"Table "+table.table_number+" · "+(table.branch_name||"Dine in"):"Takeout / "+(branches.find(branch=>branch.id===selectedBranchId)?.name||"pick-up");
       $("#checkoutItems").innerHTML=cart.map(item=>`<div class="summary-row"><span>${item.quantity} × ${escapeHtml(item.name)}</span><span>${money(item.unitPrice*item.quantity)}</span></div>`).join("");
       $("#checkoutSubtotal").textContent=money(subtotal());$("#checkoutDiscount").textContent="-"+money(discount);$("#checkoutTotal").textContent=money(total());
       $("#paymentOptions").innerHTML='<div class="loading">Loading available payment methods…</div>';$("#continueCheckout").disabled=true;showScreen(5);
@@ -698,7 +731,7 @@
       }catch(error){setError($("#checkoutError"),error.message);$("#paymentOptions").innerHTML="";$("#continueCheckout").disabled=true;}
     }
     function orderPayload(method){
-      return {tableNumber:orderType==="dine-in"?table?.table_number:null,tableToken:orderType==="dine-in"?table?.qr_token:null,orderType,serviceType:orderType==="dine-in"?"Serve to Table":"Counter pickup",paymentMethod:method,promoCode:promoCode||null,notes:$("#orderNotes").value.trim(),items:cart.map(item=>({productId:item.productId,quantity:item.quantity,sizeId:item.sizeId,addOnIds:item.addOnIds,temperature:item.temperature,specialInstructions:item.specialInstructions}))};
+      return {branchId:table?.branch_id||selectedBranchId,tableNumber:orderType==="dine-in"?table?.table_number:null,tableToken:orderType==="dine-in"?table?.qr_token:null,orderType,serviceType:orderType==="dine-in"?"Serve to Table":"Counter pickup",paymentMethod:method,promoCode:promoCode||null,notes:$("#orderNotes").value.trim(),items:cart.map(item=>({productId:item.productId,quantity:item.quantity,sizeId:item.sizeId,addOnIds:item.addOnIds,temperature:item.temperature,specialInstructions:item.specialInstructions}))};
     }
     async function submitOrder(){
       if(!cart.length)return;
@@ -800,7 +833,7 @@
       const status=order.status||"pending";
       $("#confirmationHeading").textContent=["cancelled","rejected"].includes(status)?"Order "+status:order.payment_status==="pending"?"Order received":"Order confirmed";
       const estimate=Number(order.estimated_minutes);
-      $("#confirmationMessage").textContent=`${order.order_type==="dine-in"?"Table "+(order.table_number||table?.table_number||""):"Takeout"} · ${money(order.total)} · ${order.payment_method==="card"?"Payment: "+order.payment_status:"Pay at counter"} · ${Number.isFinite(estimate)&&estimate>0?"Estimated preparation "+estimate+" minutes":"Estimated preparation time unavailable"}.`;
+      $("#confirmationMessage").textContent=`${order.order_type==="dine-in"?"Table "+(order.table_number||table?.table_number||""):"Takeout"} · ${order.branch_name||branches.find(branch=>branch.id===order.branch_id)?.name||""} · ${money(order.total)} · ${order.payment_method==="card"?"Payment: "+order.payment_status:"Pay at counter"} · ${Number.isFinite(estimate)&&estimate>0?"Estimated preparation "+estimate+" minutes":"Estimated preparation time unavailable"}.`;
       $("#confirmationNumber").textContent=order.order_number||order.id;
     }
     function openTracking(){showScreen(8);loadTracking();}
@@ -836,7 +869,7 @@
       discount=Number(order.discount||0);saveCart();renderCart();
     }
     function startDineIn(){if(!table){setError($("#appError"),"Scan an active table QR code before ordering dine-in.");return;}orderType="dine-in";renderCart();showScreen(2);}
-    function startTakeout(){orderType="takeout";renderCart();showScreen(2);}
+    function startTakeout(){if(!selectedBranchId){setError($("#appError"),"Choose a pickup branch before ordering.");return;}orderType="takeout";$("#menuTableChip").textContent="📍 "+(branches.find(branch=>branch.id===selectedBranchId)?.name||"TAKEOUT");renderCart();showScreen(2);}
     async function pollOrder(){if(!activeOrder||!document.getElementById("screen8").classList.contains("active"))return;await loadTracking();}
     window.addEventListener("storage",event=>{if(event.key==="kape-active-order"&&event.newValue)location.reload();});
     initialize();

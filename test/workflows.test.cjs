@@ -11,6 +11,8 @@ const { after, before, test } = require("node:test");
 const root = path.resolve(__dirname, "..");
 const adminEmail = "workflow-test@example.local";
 const adminPassword = "Workflow-Test-Password-2026!";
+const mainBranchId = "76a8a5e7-b9b5-4825-8983-431ab5621e45";
+const bagtasBranchId = "f797a41d-7934-44ea-b97b-004f1d3e2565";
 let tempDirectory;
 let dbPath;
 let baseUrl;
@@ -45,6 +47,7 @@ async function createTakeoutOrder(productId, quantity = 1) {
   return request("/api/orders", {
     method: "POST",
     body: JSON.stringify({
+      branchId: mainBranchId,
       orderType: "takeout",
       paymentMethod: "cash",
       items: [{ productId, quantity }],
@@ -120,9 +123,96 @@ test("health and table QR endpoints report database readiness and active table Q
   assert.equal(qr.status, 200);
   assert.equal(qr.body.table, "05");
   assert.match(qr.body.dataUrl, /^data:image\/png;base64,/);
+  assert.equal(qr.body.branch_id, mainBranchId);
 
   const invalid = await request("/api/tables/qr?number=05&token=not-a-table-token");
   assert.equal(invalid.status, 404);
+});
+
+test("takeout requires a branch and each branch can reuse table numbers with its own QR", async () => {
+  const branches = await request("/api/branches", { headers: { authorization: "" } });
+  assert.equal(branches.status, 200);
+  assert.deepEqual(branches.body.map(branch => branch.id).sort(), [mainBranchId, bagtasBranchId].sort());
+
+  const missingBranch = await request("/api/orders", {
+    method: "POST",
+    body: JSON.stringify({
+      orderType: "takeout",
+      paymentMethod: "cash",
+      items: [{ productId: 2, quantity: 1 }],
+    }),
+  });
+  assert.equal(missingBranch.status, 400);
+  assert.match(missingBranch.body.error, /active business branch/i);
+
+  const duplicateNumber = await request("/api/admin/tables", {
+    method: "POST",
+    body: JSON.stringify({ tableNumber: "05", name: "Bagtas Dine In", branchId: bagtasBranchId }),
+  });
+  assert.equal(duplicateNumber.status, 201);
+  const mainTable = db.prepare("SELECT id FROM tables WHERE branch_id=? AND table_number='05'").get(mainBranchId);
+  const bagtasTable = db.prepare("SELECT id,qr_token FROM tables WHERE branch_id=? AND table_number='05'").get(bagtasBranchId);
+  assert.ok(mainTable);
+  assert.ok(bagtasTable);
+  assert.notEqual(mainTable.id, bagtasTable.id);
+
+  const qr = await request(`/api/admin/qr?branch_id=${bagtasBranchId}&tableNumber=05`);
+  assert.equal(qr.status, 200);
+  assert.match(qr.body.dataUrl, /^data:image\/png;base64,/);
+  const branchTables = await request(`/api/admin/tables?branch_id=${bagtasBranchId}`);
+  assert.equal(branchTables.status, 200);
+  assert.deepEqual(branchTables.body.map(table => table.table_number), ["05"]);
+  const validation = await request(`/api/tables/validate?number=05&token=${encodeURIComponent(bagtasTable.qr_token)}`, {
+    headers: { authorization: "" },
+  });
+  assert.equal(validation.status, 200);
+  assert.equal(validation.body.table.branch_id, bagtasBranchId);
+
+  const mismatch = await request("/api/orders", {
+    method: "POST",
+    body: JSON.stringify({
+      branchId: mainBranchId,
+      orderType: "dine-in",
+      tableNumber: "05",
+      tableToken: bagtasTable.qr_token,
+      paymentMethod: "cash",
+      items: [{ productId: 2, quantity: 1 }],
+    }),
+  });
+  assert.equal(mismatch.status, 400);
+  assert.match(mismatch.body.error, /does not match this table/i);
+
+  const mainOrder = await createTakeoutOrder(2);
+  const bagtasOrder = await request("/api/orders", {
+    method: "POST",
+    body: JSON.stringify({
+      branchId: bagtasBranchId,
+      orderType: "takeout",
+      paymentMethod: "cash",
+      items: [{ productId: 2, quantity: 1 }],
+    }),
+  });
+  assert.equal(mainOrder.status, 201);
+  assert.equal(bagtasOrder.status, 201);
+  assert.equal(bagtasOrder.body.branch_id, bagtasBranchId);
+  const mainOrders = await request(`/api/orders?branch_id=${mainBranchId}`);
+  const bagtasOrders = await request(`/api/orders?branch_id=${bagtasBranchId}`);
+  assert.equal(mainOrders.status, 200);
+  assert.equal(bagtasOrders.status, 200);
+  assert.ok(mainOrders.body.some(order => order.id === mainOrder.body.id));
+  assert.ok(!mainOrders.body.some(order => order.id === bagtasOrder.body.id));
+  assert.ok(bagtasOrders.body.some(order => order.id === bagtasOrder.body.id));
+  const [mainDashboard, bagtasDashboard] = await Promise.all([
+    request(`/api/admin/dashboard?branch_id=${mainBranchId}`),
+    request(`/api/admin/dashboard?branch_id=${bagtasBranchId}`),
+  ]);
+  assert.equal(mainDashboard.body.totalOrders, mainOrders.body.length);
+  assert.equal(bagtasDashboard.body.totalOrders, bagtasOrders.body.length);
+  const crossBranchUpdate = await request(`/api/orders/${bagtasOrder.body.id}?branch_id=${mainBranchId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ status: "accepted" }),
+  });
+  assert.equal(crossBranchUpdate.status, 404);
 });
 
 test("dine-in requires the exact active table QR token", async () => {
@@ -137,8 +227,8 @@ test("dine-in requires the exact active table QR token", async () => {
   const invalidToken = await request("/api/tables/validate?number=05&token=not-a-table-token");
   assert.equal(invalidToken.status, 404);
 
-  const table = db.prepare("SELECT id FROM tables WHERE table_number='05'").get();
-  const deactivated = await request(`/api/admin/tables/${table.id}`, {
+  const table = db.prepare("SELECT id FROM tables WHERE branch_id=? AND table_number='05'").get(mainBranchId);
+  const deactivated = await request(`/api/admin/tables/${table.id}?branch_id=${mainBranchId}`, {
     method: "PATCH",
     body: JSON.stringify({ active: false }),
   });
@@ -148,7 +238,7 @@ test("dine-in requires the exact active table QR token", async () => {
   assert.equal(inactive.body.valid, false);
   const inactiveQr = await request(`/api/tables/qr?number=05&token=${encodeURIComponent(tableToken)}`);
   assert.equal(inactiveQr.status, 410);
-  await request(`/api/admin/tables/${table.id}`, {
+  await request(`/api/admin/tables/${table.id}?branch_id=${mainBranchId}`, {
     method: "PATCH",
     body: JSON.stringify({ active: true }),
   });
@@ -204,6 +294,7 @@ test("stock validation aggregates duplicate product lines before reserving inven
     method: "POST",
     body: JSON.stringify({
       orderType: "takeout",
+      branchId: mainBranchId,
       paymentMethod: "cash",
       items: [{ productId: 4, quantity: 16 }, { productId: 4, quantity: 15 }],
     }),
@@ -218,13 +309,13 @@ test("accepting a cash order marks it paid without settling card payments", asyn
   assert.equal(created.status, 201);
   assert.equal(created.body.payment_status, "unpaid");
 
-  const skipped = await request(`/api/orders/${created.body.id}`, {
+  const skipped = await request(`/api/orders/${created.body.id}?branch_id=${mainBranchId}`, {
     method: "PATCH",
     body: JSON.stringify({ status: "ready" }),
   });
   assert.equal(skipped.status, 409);
 
-  const accepted = await request(`/api/orders/${created.body.id}`, {
+  const accepted = await request(`/api/orders/${created.body.id}?branch_id=${mainBranchId}`, {
     method: "PATCH",
     body: JSON.stringify({ status: "accepted" }),
   });
@@ -234,7 +325,7 @@ test("accepting a cash order marks it paid without settling card payments", asyn
 
   const pendingPayment = await createTakeoutOrder(2);
   db.prepare("UPDATE orders SET payment_status='pending' WHERE id=?").run(pendingPayment.body.id);
-  const acceptedWithPendingPayment = await request(`/api/orders/${pendingPayment.body.id}`, {
+  const acceptedWithPendingPayment = await request(`/api/orders/${pendingPayment.body.id}?branch_id=${mainBranchId}`, {
     method: "PATCH",
     body: JSON.stringify({ status: "accepted" }),
   });
@@ -243,7 +334,7 @@ test("accepting a cash order marks it paid without settling card payments", asyn
 
   const unpaidCard = await createTakeoutOrder(2);
   db.prepare("UPDATE orders SET payment_method='stripe' WHERE id=?").run(unpaidCard.body.id);
-  const acceptedWithUnpaidCard = await request(`/api/orders/${unpaidCard.body.id}`, {
+  const acceptedWithUnpaidCard = await request(`/api/orders/${unpaidCard.body.id}?branch_id=${mainBranchId}`, {
     method: "PATCH",
     body: JSON.stringify({ status: "accepted" }),
   });
@@ -257,7 +348,7 @@ test("rejecting an unpaid order returns its reserved stock", async () => {
   assert.equal(created.status, 201);
   assert.equal(db.prepare("SELECT stock FROM products WHERE id=3").get().stock, beforeStock - 3);
 
-  const rejected = await request(`/api/orders/${created.body.id}`, {
+  const rejected = await request(`/api/orders/${created.body.id}?branch_id=${mainBranchId}`, {
     method: "PATCH",
     body: JSON.stringify({ status: "rejected" }),
   });
@@ -286,13 +377,85 @@ test("health reports a clear error when a required database table is missing", a
   assert.match(health.body.error, /database is unavailable or missing required tables/i);
 });
 
+test("legacy local databases allow the same table number at another branch", async () => {
+  const legacyDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "kape-legacy-test-"));
+  const legacyDbPath = path.join(legacyDirectory, "legacy.sqlite");
+  const legacyDb = new DatabaseSync(legacyDbPath);
+  legacyDb.exec(`
+    CREATE TABLE branches (
+      id TEXT PRIMARY KEY NOT NULL, name TEXT COLLATE NOCASE UNIQUE NOT NULL,
+      location TEXT, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+    );
+    INSERT INTO branches VALUES
+      ('${mainBranchId}','Main Branch',NULL,1,'2026-01-01T00:00:00.000Z'),
+      ('${bagtasBranchId}','Bagtas Branch',NULL,1,'2026-01-01T00:00:00.000Z');
+    CREATE TABLE tables (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, table_number TEXT UNIQUE NOT NULL, name TEXT,
+      qr_token TEXT UNIQUE, active INTEGER NOT NULL DEFAULT 1
+    );
+    INSERT INTO tables (table_number,name,qr_token,active) VALUES ('05','Main Dine In','legacy-token',1);
+  `);
+  legacyDb.close();
+
+  const legacyPort = await freePort();
+  const legacyUrl = `http://127.0.0.1:${legacyPort}`;
+  const legacyServer = spawn(process.execPath, [path.join(root, "local-server.cjs")], {
+    cwd: root,
+    env: {
+      ...process.env,
+      ADMIN_EMAIL: adminEmail,
+      ADMIN_PASSWORD: adminPassword,
+      KAPE_DB_PATH: legacyDbPath,
+      PORT: String(legacyPort),
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  try {
+    let ready = false;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      if (legacyServer.exitCode !== null) throw new Error("Legacy local server exited before starting");
+      try {
+        const response = await fetch(`${legacyUrl}/api/categories`);
+        if (response.ok) { ready = true; break; }
+      } catch {}
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    if (!ready) throw new Error("Legacy local server did not become ready");
+
+    const login = await fetch(`${legacyUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+    });
+    const session = await login.json();
+    assert.equal(login.status, 200);
+    const created = await fetch(`${legacyUrl}/api/admin/tables`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${session.token}` },
+      body: JSON.stringify({ tableNumber: "05", name: "Bagtas Dine In", branchId: bagtasBranchId }),
+    });
+    assert.equal(created.status, 201);
+    const migratedDb = new DatabaseSync(legacyDbPath);
+    assert.equal(migratedDb.prepare("SELECT COUNT(*) count FROM tables WHERE table_number='05'").get().count, 2);
+    assert.deepEqual(migratedDb.prepare("PRAGMA foreign_key_check").all(), []);
+    migratedDb.close();
+  } finally {
+    if (legacyServer.exitCode === null) {
+      const exited = once(legacyServer, "exit");
+      legacyServer.kill();
+      await exited;
+    }
+    fs.rmSync(legacyDirectory, { recursive: true, force: true });
+  }
+});
+
 test("admins can create, edit, list, and deactivate business branches", async () => {
   const unauthenticated = await request("/api/admin/branches", { headers: { authorization: "" } });
   assert.equal(unauthenticated.status, 401);
 
   const initial = await request("/api/admin/branches");
   assert.equal(initial.status, 200);
-  assert.deepEqual(initial.body, []);
+  assert.deepEqual(initial.body.map(branch => branch.id).sort(), [mainBranchId, bagtasBranchId].sort());
 
   const invalid = await request("/api/admin/branches", {
     method: "POST",
@@ -323,7 +486,8 @@ test("admins can create, edit, list, and deactivate business branches", async ()
   assert.equal(updated.body.is_active, 0);
 
   const listed = await request("/api/admin/branches");
-  assert.equal(listed.body.length, 1);
-  assert.equal(listed.body[0].name, "North Branch");
-  assert.equal(listed.body[0].is_active, 0);
+  assert.equal(listed.body.length, 3);
+  const northBranch = listed.body.find(branch => branch.name === "North Branch");
+  assert.ok(northBranch);
+  assert.equal(northBranch.is_active, 0);
 });

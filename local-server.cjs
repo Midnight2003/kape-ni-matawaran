@@ -39,8 +39,9 @@ db.exec(`
     name TEXT NOT NULL, price REAL NOT NULL DEFAULT 0, required INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS tables (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, table_number TEXT UNIQUE NOT NULL, name TEXT,
-    qr_token TEXT UNIQUE, active INTEGER NOT NULL DEFAULT 1
+    id INTEGER PRIMARY KEY AUTOINCREMENT, table_number TEXT NOT NULL, name TEXT,
+    branch_id TEXT NOT NULL REFERENCES branches(id), qr_token TEXT UNIQUE, active INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(branch_id, table_number)
   );
   CREATE TABLE IF NOT EXISTS promotions (
     id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, description TEXT,
@@ -50,6 +51,7 @@ db.exec(`
   );
   CREATE TABLE IF NOT EXISTS orders (
     id TEXT PRIMARY KEY, user_id INTEGER REFERENCES users(id), table_id INTEGER REFERENCES tables(id),
+    branch_id TEXT NOT NULL REFERENCES branches(id),
     order_type TEXT NOT NULL CHECK(order_type IN ('dine-in','takeout')), service_type TEXT,
     status TEXT NOT NULL DEFAULT 'pending', payment_status TEXT NOT NULL DEFAULT 'unpaid',
     payment_method TEXT, subtotal REAL NOT NULL, discount REAL NOT NULL DEFAULT 0,
@@ -72,6 +74,31 @@ db.exec(`
   );
 `);
 
+if (db.prepare("SELECT COUNT(*) AS count FROM branches").get().count === 0) {
+  const insertBranch = db.prepare("INSERT INTO branches (id,name,location,is_active,created_at) VALUES (?,?,?,?,?)");
+  const now = new Date().toISOString();
+  insertBranch.run("76a8a5e7-b9b5-4825-8983-431ab5621e45", "Main Branch", null, 1, now);
+  insertBranch.run("f797a41d-7934-44ea-b97b-004f1d3e2565", "Bagtas Branch", null, 1, now);
+}
+const defaultBranch = db.prepare(`
+  SELECT id FROM branches WHERE is_active=1
+  ORDER BY CASE WHEN lower(name)='main branch' THEN 0 ELSE 1 END,name LIMIT 1
+`).get();
+if (!defaultBranch) throw new Error("At least one active business branch is required");
+
+const tableColumns = db.prepare("PRAGMA table_info(tables)").all();
+if (!tableColumns.some(column => column.name === "branch_id")) {
+  db.exec("ALTER TABLE tables ADD COLUMN branch_id TEXT REFERENCES branches(id)");
+}
+const orderColumns = db.prepare("PRAGMA table_info(orders)").all();
+if (!orderColumns.some(column => column.name === "branch_id")) {
+  db.exec("ALTER TABLE orders ADD COLUMN branch_id TEXT REFERENCES branches(id)");
+}
+db.prepare("UPDATE tables SET branch_id=? WHERE branch_id IS NULL").run(defaultBranch.id);
+db.prepare(`UPDATE orders SET branch_id=COALESCE(
+  (SELECT branch_id FROM tables WHERE tables.id=orders.table_id),?
+) WHERE branch_id IS NULL`).run(defaultBranch.id);
+
 if (!db.prepare("PRAGMA table_info(tables)").all().some(column => column.name === "qr_token")) {
   db.exec("ALTER TABLE tables ADD COLUMN qr_token TEXT");
 }
@@ -80,13 +107,44 @@ for (const table of db.prepare("SELECT id FROM tables WHERE qr_token IS NULL").a
   db.prepare("UPDATE tables SET qr_token=? WHERE id=?").run(crypto.randomUUID(), table.id);
 }
 
+const globalTableNumberUnique = db.prepare("PRAGMA index_list(tables)").all().some(index => {
+  if (!index.unique) return false;
+  const identifier = index.name.replace(/"/g, '""');
+  const columns = db.prepare(`PRAGMA index_info("${identifier}")`).all();
+  return columns.length === 1 && columns[0].name === "table_number";
+});
+if (globalTableNumberUnique) {
+  db.exec("PRAGMA foreign_keys=OFF");
+  try {
+    db.exec(`BEGIN IMMEDIATE;
+      CREATE TABLE tables_branch_migration (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, table_number TEXT NOT NULL, name TEXT,
+        branch_id TEXT NOT NULL REFERENCES branches(id), qr_token TEXT UNIQUE,
+        active INTEGER NOT NULL DEFAULT 1
+      );
+      INSERT INTO tables_branch_migration (id,table_number,name,branch_id,qr_token,active)
+        SELECT id,table_number,name,branch_id,qr_token,active FROM tables;
+      DROP TABLE tables;
+      ALTER TABLE tables_branch_migration RENAME TO tables;
+      COMMIT;`);
+  } catch (error) {
+    try { db.exec("ROLLBACK"); } catch {}
+    throw error;
+  } finally {
+    db.exec("PRAGMA foreign_keys=ON");
+  }
+}
+db.exec("CREATE INDEX IF NOT EXISTS tables_branch_id_idx ON tables(branch_id)");
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS tables_branch_number_idx ON tables(branch_id,table_number)");
+db.exec("CREATE INDEX IF NOT EXISTS orders_branch_created_at_idx ON orders(branch_id,created_at)");
+
 function seed() {
   const now = new Date().toISOString();
   db.exec("INSERT OR IGNORE INTO roles (name) VALUES ('customer'),('staff'),('admin'),('kitchen')");
   db.exec("INSERT OR IGNORE INTO categories (name,sort_order) VALUES ('Coffee',1),('Non-Coffee',2),('Pastries',3),('Meals',4)");
-  const insertTable = db.prepare("INSERT OR IGNORE INTO tables (table_number,name,active,qr_token) VALUES (?,?,1,?)");
+  const insertTable = db.prepare("INSERT OR IGNORE INTO tables (table_number,name,branch_id,active,qr_token) VALUES (?,?,?,1,?)");
   for (const [number, name] of [["05", "Dine In Area"], ["06", "Dine In Area"], ["10", "Window Table"]]) {
-    insertTable.run(number, name, crypto.randomUUID());
+    insertTable.run(number, name, defaultBranch.id, crypto.randomUUID());
   }
   db.exec("INSERT OR IGNORE INTO promotions (code,description,discount_type,discount_value,expires_at,active) VALUES ('WELCOME10','10% welcome discount','percent',10,datetime('now','+365 days'),1)");
 
@@ -136,8 +194,19 @@ function roleFor(req,res,userId) {
 
 function validateTable(tableNumber, token) {
   if (!tableNumber || !token) return null;
-  return db.prepare("SELECT id,table_number,name,qr_token,active FROM tables WHERE table_number=? AND qr_token=?")
+  return db.prepare(`SELECT t.id,t.table_number,t.name,t.qr_token,t.active,t.branch_id,
+    b.name branch_name,b.is_active branch_active
+    FROM tables t JOIN branches b ON b.id=t.branch_id
+    WHERE t.table_number=? AND t.qr_token=?`)
     .get(tableNumber, token);
+}
+function requireActiveBranch(id) {
+  if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) {
+    throw requestError("Select an active business branch");
+  }
+  const branch = db.prepare("SELECT id,name FROM branches WHERE id=? AND is_active=1").get(id);
+  if (!branch) throw requestError("The selected business branch is unavailable",404);
+  return branch;
 }
 function validatePromotion(code,subtotal) {
   if(!Number.isFinite(subtotal)||subtotal<0) throw requestError("Invalid order subtotal");
@@ -161,8 +230,12 @@ function createOrder(payload) {
   let table=null;
   if(!isTakeout) {
     table=validateTable(payload.tableNumber,payload.tableToken);
-    if(!table || !table.active) throw requestError("Invalid or inactive table");
+    if(!table || !table.active || !table.branch_active) throw requestError("Invalid or inactive table");
+    if(payload.branchId&&payload.branchId!==table.branch_id) {
+      throw requestError("The selected branch does not match this table QR code");
+    }
   }
+  const branchId=isTakeout?requireActiveBranch(payload.branchId).id:table.branch_id;
   db.exec("BEGIN");
   try {
     let subtotal=0;
@@ -200,16 +273,18 @@ function createOrder(payload) {
       normalized.push({productId:product.id,name:product.name,quantity:item.quantity,unitPrice:unit,
         customizations:JSON.stringify({size:size?.name||null,temperature:item.temperature||null,addOns}),
         specialInstructions:typeof item.specialInstructions==="string"?item.specialInstructions.slice(0,500):null});
-      db.prepare("UPDATE products SET stock=stock-? WHERE id=?").run(item.quantity,product.id);
+    }
+    for(const [productId,quantity] of reserved) {
+      db.prepare("UPDATE products SET stock=stock-? WHERE id=?").run(quantity,productId);
     }
     const promo=validatePromotion(payload.promoCode,subtotal);
     const total=Math.round(Math.max(0,subtotal-promo.discount)*100)/100;
     const now=new Date().toISOString();
     let id;
     do {id="BR-"+crypto.randomBytes(16).toString("hex").toUpperCase();} while(db.prepare("SELECT 1 FROM orders WHERE id=?").get(id));
-    db.prepare(`INSERT INTO orders (id,table_id,order_type,service_type,status,payment_status,payment_method,
+    db.prepare(`INSERT INTO orders (id,table_id,branch_id,order_type,service_type,status,payment_status,payment_method,
       subtotal,discount,total,notes,estimated_minutes,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id,table?.id||null,isTakeout?"takeout":"dine-in",
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id,table?.id||null,branchId,isTakeout?"takeout":"dine-in",
       payload.serviceType||"counter", "pending","unpaid",paymentMethod,
       subtotal,promo.discount,total,typeof payload.notes==="string"?payload.notes.slice(0,1000):null,
       12,now,now);
@@ -227,7 +302,8 @@ function createOrder(payload) {
   }
 }
 function getOrder(id) {
-  const row=db.prepare("SELECT o.*,t.table_number FROM orders o LEFT JOIN tables t ON t.id=o.table_id WHERE o.id=?").get(id);
+  const row=db.prepare(`SELECT o.*,t.table_number,b.name branch_name FROM orders o
+    LEFT JOIN tables t ON t.id=o.table_id JOIN branches b ON b.id=o.branch_id WHERE o.id=?`).get(id);
   if(!row) return null;
   const items=db.prepare("SELECT oi.*,p.available,p.stock FROM order_items oi JOIN products p ON p.id=oi.product_id WHERE oi.order_id=?").all(id)
     .map(i=>({...i,customizations:JSON.parse(i.customizations||"{}")}));
@@ -264,7 +340,8 @@ function changeOrderStatus(orderId,status,actorId,role,allowPaymentCancellation=
   try {
     if(["rejected","cancelled"].includes(status)) {
       db.prepare(`UPDATE products SET stock=stock+(
-        SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE order_id=? AND product_id=products.id
+        SELECT COALESCE(SUM(quantity),0) FROM order_items
+        WHERE order_id=? AND product_id=products.id
       ) WHERE id IN (SELECT product_id FROM order_items WHERE order_id=?)`).run(orderId,orderId);
     }
     const paymentStatus=status==="cancelled"?"failed"
@@ -312,7 +389,7 @@ const server=http.createServer(async(req,res)=>{
     if(method==="GET"&&url.pathname==="/api/health") {
       try {
         const existing=new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row=>row.name));
-        const required=["categories","products","product_sizes","product_options","tables","promotions","orders","order_items","payments","order_status_history"];
+        const required=["branches","categories","products","product_sizes","product_options","tables","promotions","orders","order_items","payments","order_status_history"];
         const missing=required.filter(name=>!existing.has(name));
         if(missing.length) throw new Error("Missing required tables: "+missing.join(", "));
         return sendJson(res,200,{ready:true});
@@ -323,20 +400,25 @@ const server=http.createServer(async(req,res)=>{
     }
     if(method==="GET"&&url.pathname==="/api/tables/validate") {
       const table=validateTable(url.searchParams.get("number"),url.searchParams.get("token"));
-      return table ? sendJson(res,table.active?200:410,{valid:Boolean(table.active),table}) : sendJson(res,404,{valid:false,error:"Table not found"});
+      const valid=Boolean(table?.active&&table.branch_active);
+      return table ? sendJson(res,valid?200:410,{valid,table}) : sendJson(res,404,{valid:false,error:"Table not found"});
     }
     if(method==="GET"&&url.pathname==="/api/tables/qr") {
       const number=url.searchParams.get("number"),token=url.searchParams.get("token");
       const table=validateTable(number,token);
       if(!table) return sendJson(res,404,{error:"Invalid table QR code"});
-      if(!table.active) return sendJson(res,410,{error:"This table is not accepting orders"});
+      if(!table.active||!table.branch_active) return sendJson(res,410,{error:"This table is not accepting orders"});
       const protocol=(req.headers["x-forwarded-proto"]|| (req.socket.encrypted?"https":"http")).split(",")[0].trim();
       const host=req.headers["x-forwarded-host"]||req.headers.host;
       if(!host) return sendJson(res,503,{error:"Cannot determine the application address to create the table QR code"});
       const target=new URL("/",`${protocol}://${host}`);
       target.searchParams.set("table",table.table_number);
       target.searchParams.set("token",table.qr_token);
-      return sendJson(res,200,{table:table.table_number,dataUrl:await QRCode.toDataURL(target.href,{width:300,margin:1})});
+      return sendJson(res,200,{table:table.table_number,branch_id:table.branch_id,branch_name:table.branch_name,
+        dataUrl:await QRCode.toDataURL(target.href,{width:300,margin:1})});
+    }
+    if(method==="GET"&&url.pathname==="/api/branches") {
+      return sendJson(res,200,db.prepare("SELECT id,name,location FROM branches WHERE is_active=1 ORDER BY name").all());
     }
     if(method==="GET"&&url.pathname==="/api/categories") {
       return sendJson(res,200,db.prepare("SELECT * FROM categories ORDER BY sort_order,name").all());
@@ -363,7 +445,8 @@ const server=http.createServer(async(req,res)=>{
     }
     if(method==="GET"&&url.pathname==="/api/orders") {
       const auth=requireAuth(req,res,['staff','admin','kitchen']); if(!auth)return;
-      const rows=db.prepare("SELECT o.*,t.table_number FROM orders o LEFT JOIN tables t ON t.id=o.table_id ORDER BY o.created_at DESC LIMIT 100").all();
+      const branch=requireActiveBranch(url.searchParams.get("branch_id"));
+      const rows=db.prepare("SELECT o.*,t.table_number,b.name branch_name FROM orders o LEFT JOIN tables t ON t.id=o.table_id JOIN branches b ON b.id=o.branch_id WHERE o.branch_id=? ORDER BY o.created_at DESC LIMIT 100").all(branch.id);
       return sendJson(res,200,rows.map(r=>({...r,items:db.prepare("SELECT * FROM order_items WHERE order_id=?").all(r.id)})));
     }
     const orderMatch=url.pathname.match(/^\/api\/orders\/([^/]+)$/);
@@ -376,6 +459,9 @@ const server=http.createServer(async(req,res)=>{
     }
     if(method==="PATCH"&&orderMatch) {
       const auth=requireAuth(req,res,['staff','admin','kitchen']); if(!auth)return;
+      const branch=requireActiveBranch(url.searchParams.get("branch_id"));
+      const order=db.prepare("SELECT branch_id FROM orders WHERE id=?").get(orderMatch[1]);
+      if(!order||order.branch_id!==branch.id) return sendJson(res,404,{error:"Order not found"});
       const body=await readJson(req);
       return sendJson(res,200,changeOrderStatus(orderMatch[1],body.status,auth.user_id,auth.role));
     }
@@ -461,9 +547,10 @@ const server=http.createServer(async(req,res)=>{
     }
     if(method==="GET"&&url.pathname==="/api/admin/dashboard") {
       const auth=requireAuth(req,res,['staff','admin','kitchen']); if(!auth)return;
-      const totalOrders=db.prepare("SELECT COUNT(*) count FROM orders").get().count;
-      const active=db.prepare("SELECT COUNT(*) count FROM orders WHERE status IN ('pending','accepted','preparing')").get().count;
-      const sales=db.prepare("SELECT COALESCE(SUM(total),0) sales FROM orders WHERE payment_status='paid'").get().sales;
+      const branch=requireActiveBranch(url.searchParams.get("branch_id"));
+      const totalOrders=db.prepare("SELECT COUNT(*) count FROM orders WHERE branch_id=?").get(branch.id).count;
+      const active=db.prepare("SELECT COUNT(*) count FROM orders WHERE branch_id=? AND status IN ('pending','accepted','preparing')").get(branch.id).count;
+      const sales=db.prepare("SELECT COALESCE(SUM(total),0) sales FROM orders WHERE branch_id=? AND payment_status='paid'").get(branch.id).sales;
       return sendJson(res,200,{totalOrders,activeOrders:active,totalSales:sales});
     }
     if(method==="GET"&&url.pathname==="/api/admin/branches") {
@@ -513,18 +600,20 @@ const server=http.createServer(async(req,res)=>{
     }
     if(method==="GET"&&url.pathname==="/api/admin/tables") {
       const auth=requireAuth(req,res,['admin','staff']); if(!auth)return;
-      return sendJson(res,200,db.prepare("SELECT * FROM tables ORDER BY table_number").all());
+      const branch=requireActiveBranch(url.searchParams.get("branch_id"));
+      return sendJson(res,200,db.prepare("SELECT * FROM tables WHERE branch_id=? ORDER BY table_number").all(branch.id));
     }
     if(method==="POST"&&url.pathname==="/api/admin/tables") {
       const auth=requireAuth(req,res,['admin']); if(!auth)return;
       const body=await readJson(req);
       if(typeof body.tableNumber!=="string"||!body.tableNumber.trim()) return sendJson(res,400,{error:"Table number is required"});
-      if(db.prepare("SELECT 1 FROM tables WHERE table_number=?").get(body.tableNumber.trim())) {
-        return sendJson(res,409,{error:"A table with that number already exists"});
+      const branch=requireActiveBranch(body.branchId);
+      if(db.prepare("SELECT 1 FROM tables WHERE branch_id=? AND table_number=?").get(branch.id,body.tableNumber.trim())) {
+        return sendJson(res,409,{error:"A table with that number already exists at this branch"});
       }
-      db.prepare("INSERT INTO tables (table_number,name,active,qr_token) VALUES (?,?,?,?)")
-        .run(body.tableNumber.trim(),body.name||"",body.active===false?0:1,crypto.randomUUID());
-      return sendJson(res,201,db.prepare("SELECT * FROM tables WHERE table_number=?").get(body.tableNumber.trim()));
+      db.prepare("INSERT INTO tables (table_number,name,branch_id,active,qr_token) VALUES (?,?,?,?,?)")
+        .run(body.tableNumber.trim(),body.name||"",branch.id,body.active===false?0:1,crypto.randomUUID());
+      return sendJson(res,201,db.prepare("SELECT * FROM tables WHERE branch_id=? AND table_number=?").get(branch.id,body.tableNumber.trim()));
     }
     if(method==="POST"&&url.pathname=== "/api/admin/products") {
       const auth=requireAuth(req,res,['admin','staff']); if(!auth)return;
@@ -568,16 +657,35 @@ const server=http.createServer(async(req,res)=>{
       const auth=requireAuth(req,res,['admin','staff']); if(!auth)return;
       const body=await readJson(req), existing=db.prepare("SELECT * FROM tables WHERE id=?").get(Number(tableMatch[1]));
       if(!existing) return sendJson(res,404,{error:"Table not found"});
+      const branch=requireActiveBranch(url.searchParams.get("branch_id"));
+      if(existing.branch_id!==branch.id) return sendJson(res,404,{error:"Table not found"});
       if(body.tableNumber!==undefined&&typeof body.tableNumber!=="string") return sendJson(res,400,{error:"Table number must be text"});
       if(body.tableNumber!==undefined&&!body.tableNumber.trim()) return sendJson(res,400,{error:"Table number is required"});
       const nextNumber=body.tableNumber?.trim()||existing.table_number;
-      if(db.prepare("SELECT 1 FROM tables WHERE table_number=? AND id<>?").get(nextNumber,existing.id)) {
+      if(db.prepare("SELECT 1 FROM tables WHERE branch_id=? AND table_number=? AND id<>?").get(branch.id,nextNumber,existing.id)) {
         return sendJson(res,409,{error:"A table with that number already exists"});
       }
       db.prepare("UPDATE tables SET table_number=?,name=?,active=? WHERE id=?").run(
         nextNumber,body.name??existing.name,
         body.active===undefined?existing.active:(body.active?1:0),existing.id);
       return sendJson(res,200,db.prepare("SELECT * FROM tables WHERE id=?").get(existing.id));
+    }
+    if(method==="POST"&&url.pathname==="/api/orders/bulk-accept") {
+      const auth=requireAuth(req,res,['staff','admin','kitchen']); if(!auth)return;
+      if(auth.role==="kitchen") return sendJson(res,403,{error:"Kitchen staff cannot accept orders"});
+      const body=await readJson(req), branch=requireActiveBranch(body.branchId);
+      if(!Array.isArray(body.orderIds)||body.orderIds.length<1||body.orderIds.length>50) {
+        return sendJson(res,400,{error:"Provide 1 to 50 order IDs"});
+      }
+      const accepted=[],failed=[];
+      for(const orderId of body.orderIds) {
+        const order=db.prepare("SELECT id,status,branch_id FROM orders WHERE id=?").get(orderId);
+        if(!order||order.branch_id!==branch.id) {failed.push({orderId,reason:"Order not found"});continue;}
+        if(order.status!=="pending") {failed.push({orderId,reason:`Order is ${order.status}`});continue;}
+        changeOrderStatus(orderId,"accepted",auth.user_id,auth.role);
+        accepted.push(orderId);
+      }
+      return sendJson(res,200,{accepted,failed});
     }
     if(method==="GET"&&url.pathname==="/api/admin/promotions") {
       const auth=requireAuth(req,res,['admin','staff']); if(!auth)return;
@@ -608,9 +716,19 @@ const server=http.createServer(async(req,res)=>{
     if(method==="GET"&&url.pathname==="/api/admin/qr") {
       const auth=requireAuth(req,res,['admin','staff']); if(!auth)return;
       const baseUrl=url.searchParams.get("baseUrl")||"http://127.0.0.1:4173";
-      const tables=db.prepare("SELECT * FROM tables WHERE active=1").all();
+      const branch=requireActiveBranch(url.searchParams.get("branch_id"));
+      const tableNumber=url.searchParams.get("tableNumber");
+      if(tableNumber) {
+        const table=db.prepare("SELECT * FROM tables WHERE branch_id=? AND table_number=? AND active=1")
+          .get(branch.id,tableNumber);
+        if(!table) return sendJson(res,404,{error:"Table not found"});
+        return sendJson(res,200,{table:table.table_number,name:table.name,branch_name:branch.name,
+          dataUrl:await QRCode.toDataURL(`${baseUrl}/?table=${encodeURIComponent(table.table_number)}&token=${encodeURIComponent(table.qr_token)}`,{width:300,margin:1})});
+      }
+      const tables=db.prepare("SELECT * FROM tables WHERE active=1 AND branch_id=?").all(branch.id);
       const qr=await Promise.all(tables.map(async t=>({
         table:t.table_number,
+        branch:branch.name,
         dataUrl:await QRCode.toDataURL(`${baseUrl}/?table=${encodeURIComponent(t.table_number)}&token=${encodeURIComponent(t.qr_token)}`,{width:300,margin:1})
       })));
       return sendJson(res,200,qr);

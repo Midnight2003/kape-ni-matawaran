@@ -35,6 +35,7 @@ supabase db push
 2. Copy and run `supabase/migrations/20261127110010_initial_vercel_schema.sql`
 3. Copy and run `supabase/migrations/20261127110107_add_foreign_key_indexes.sql`
 4. Copy and run `supabase/migrations/20261201122851_mark_unpaid_orders_paid_on_acceptance.sql`
+5. Copy and run `supabase/migrations/20261201130446_branch_scoped_operations.sql` to associate existing tables and orders with the existing `public.branches` records. This migration does not create a branches or inventory table; it assigns existing rows to Main Branch (or the first active branch) and scopes tables and orders by branch.
 
 ### Step 3: Create Admin User
 

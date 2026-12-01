@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Admin · Kape ni Matawaran</title>
   <style>
-    :root{--ink:#251d17;--cream:#f7f3eb;--line:#e4dacb;--success:#2e7d46;--danger:#b3413a;--primary:#4c6ef5}*{box-sizing:border-box}body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:var(--cream);color:var(--ink)}body.logged-out{display:grid;place-items:center;min-height:100vh}.app{display:grid;grid-template-columns:220px 1fr;min-height:100vh}.sidebar{background:#2d241e;color:#fff;padding:24px}.brand{font-family:Georgia;font-size:20px}.nav button{display:block;width:100%;margin-top:8px;border:0;border-radius:8px;padding:11px;text-align:left;background:transparent;color:#ddd;cursor:pointer}.nav button.active{background:#fff;color:var(--ink)}main{padding:28px}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px}.card strong{display:block;font-size:28px;margin-top:8px}.orders{margin-top:20px}.order{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:10px;position:relative}.order.new-order{animation:pulse 1.5s;border-color:var(--success)}@keyframes pulse{0%,100%{border-color:var(--line)}50%{border-color:var(--success);box-shadow:0 0 10px rgba(46,125,70,.3)}}.order-head{display:flex;justify-content:space-between;align-items:center}.order-timer{font-size:12px;color:#666;font-weight:600;margin-left:8px}.order-select-box{display:flex;align-items:center;gap:8px;margin-top:10px}.order-checkbox{width:18px;height:18px;cursor:pointer}.filter-bar{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:16px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}.filter-bar input,.filter-bar select{padding:8px 12px;border:1px solid var(--line);border-radius:7px;font-size:14px;min-width:150px}.filter-bar input{flex:1;min-width:200px}.filter-bar button{padding:8px 16px;border:0;border-radius:7px;background:var(--ink);color:#fff;font-weight:600;cursor:pointer}.login{width:min(360px,90vw);background:#fff;border-radius:16px;padding:28px;box-shadow:0 18px 50px rgba(0,0,0,.12)}.login input{width:100%;margin:8px 0;padding:11px;border:1px solid var(--line);border-radius:8px}.login button,.toolbar button{width:100%;border:0;border-radius:8px;padding:11px;background:var(--ink);color:#fff;font-weight:700;cursor:pointer}.toolbar{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap}.toolbar button{width:auto}.hidden{display:none}.table{width:100%;border-collapse:collapse;background:#fff}.order-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.order-actions button{border:0;border-radius:7px;padding:8px 14px;font-weight:700;cursor:pointer}.btn-accept{background:var(--success);color:#fff}.btn-progress{background:var(--ink);color:#fff}.btn-complete{background:var(--primary);color:#fff}.btn-danger{background:var(--danger);color:#fff}.btn-ghost{background:#fff;border:1px solid var(--line)!important;color:var(--ink)}.badge{display:inline-block;border-radius:99px;padding:3px 10px;font-size:12px;font-weight:700;background:#eee}.badge.pending{background:#f6e0b0;color:#7a5a00}.badge.accepted{background:#d3ead8;color:#1e5a2f}.badge.preparing{background:#d8e4f6;color:#2d4a8a}.badge.ready{background:#e6dcf6;color:#5a3a7a}.badge.completed{background:#d9d9d9;color:#4a4a4a}.badge.rejected,.badge.cancelled{background:#f0d3d1;color:#8a2a24}.qr-modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:grid;place-items:center;z-index:50}.qr-modal .qr-card{background:#fff;border-radius:14px;padding:24px;text-align:center;max-width:360px}.qr-modal img{width:240px;height:240px}.qr-modal .qr-actions{display:flex;gap:8px;justify-content:center;margin-top:12px;flex-wrap:wrap}.qr-modal a,.qr-modal button{border:0;border-radius:7px;padding:9px 14px;background:var(--ink);color:#fff;font-weight:700;text-decoration:none;cursor:pointer;display:inline-block}.table th,.table td{border-bottom:1px solid var(--line);padding:10px;text-align:left;font-size:13px}.table input,.table select{padding:7px;border:1px solid var(--line);border-radius:6px}.table button{padding:7px 12px;border:0;border-radius:6px;background:var(--ink);color:#fff;cursor:pointer;font-size:12px}.bulk-actions{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:16px;display:none;align-items:center;gap:10px;flex-wrap:wrap}.bulk-actions.show{display:flex}.bulk-actions button{padding:8px 16px;border:0;border-radius:7px;font-weight:600;cursor:pointer}.bulk-actions .btn-accept{background:var(--success);color:#fff}.bulk-actions .btn-ghost{background:transparent;border:1px solid var(--line)!important;color:var(--ink)}@media(max-width:760px){body.logged-out{display:block}.app{grid-template-columns:1fr}.sidebar{display:none}.cards{grid-template-columns:1fr}main{padding:16px}.filter-bar{flex-direction:column;align-items:stretch}.filter-bar input,.filter-bar select{min-width:100%}}
+    :root{--ink:#251d17;--cream:#f7f3eb;--line:#e4dacb;--success:#2e7d46;--danger:#b3413a;--primary:#4c6ef5}*{box-sizing:border-box}body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:var(--cream);color:var(--ink)}body.logged-out{display:grid;place-items:center;min-height:100vh}.app{display:grid;grid-template-columns:220px 1fr;min-height:100vh}.sidebar{background:#2d241e;color:#fff;padding:24px}.brand{font-family:Georgia;font-size:20px}.nav button{display:block;width:100%;margin-top:8px;border:0;border-radius:8px;padding:11px;text-align:left;background:transparent;color:#ddd;cursor:pointer}.nav button.active{background:#fff;color:var(--ink)}main{padding:28px}.branch-context{display:flex;align-items:center;gap:10px;margin-bottom:18px}.branch-context label{font-weight:700}.branch-context select{padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;min-width:200px}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px}.card strong{display:block;font-size:28px;margin-top:8px}.orders{margin-top:20px}.order{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:10px;position:relative}.order.new-order{animation:pulse 1.5s;border-color:var(--success)}@keyframes pulse{0%,100%{border-color:var(--line)}50%{border-color:var(--success);box-shadow:0 0 10px rgba(46,125,70,.3)}}.order-head{display:flex;justify-content:space-between;align-items:center}.order-timer{font-size:12px;color:#666;font-weight:600;margin-left:8px}.order-select-box{display:flex;align-items:center;gap:8px;margin-top:10px}.order-checkbox{width:18px;height:18px;cursor:pointer}.filter-bar{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:16px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}.filter-bar input,.filter-bar select{padding:8px 12px;border:1px solid var(--line);border-radius:7px;font-size:14px;min-width:150px}.filter-bar input{flex:1;min-width:200px}.filter-bar button{padding:8px 16px;border:0;border-radius:7px;background:var(--ink);color:#fff;font-weight:600;cursor:pointer}.login{width:min(360px,90vw);background:#fff;border-radius:16px;padding:28px;box-shadow:0 18px 50px rgba(0,0,0,.12)}.login input{width:100%;margin:8px 0;padding:11px;border:1px solid var(--line);border-radius:8px}.login button,.toolbar button{width:100%;border:0;border-radius:8px;padding:11px;background:var(--ink);color:#fff;font-weight:700;cursor:pointer}.toolbar{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap}.toolbar button{width:auto}.hidden{display:none}.table{width:100%;border-collapse:collapse;background:#fff}.order-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.order-actions button{border:0;border-radius:7px;padding:8px 14px;font-weight:700;cursor:pointer}.btn-accept{background:var(--success);color:#fff}.btn-progress{background:var(--ink);color:#fff}.btn-complete{background:var(--primary);color:#fff}.btn-danger{background:var(--danger);color:#fff}.btn-ghost{background:#fff;border:1px solid var(--line)!important;color:var(--ink)}.badge{display:inline-block;border-radius:99px;padding:3px 10px;font-size:12px;font-weight:700;background:#eee}.badge.pending{background:#f6e0b0;color:#7a5a00}.badge.accepted{background:#d3ead8;color:#1e5a2f}.badge.preparing{background:#d8e4f6;color:#2d4a8a}.badge.ready{background:#e6dcf6;color:#5a3a7a}.badge.completed{background:#d9d9d9;color:#4a4a4a}.badge.rejected,.badge.cancelled{background:#f0d3d1;color:#8a2a24}.qr-modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:grid;place-items:center;z-index:50}.qr-modal .qr-card{background:#fff;border-radius:14px;padding:24px;text-align:center;max-width:360px}.qr-modal img{width:240px;height:240px}.qr-modal .qr-actions{display:flex;gap:8px;justify-content:center;margin-top:12px;flex-wrap:wrap}.qr-modal a,.qr-modal button{border:0;border-radius:7px;padding:9px 14px;background:var(--ink);color:#fff;font-weight:700;text-decoration:none;cursor:pointer;display:inline-block}.table th,.table td{border-bottom:1px solid var(--line);padding:10px;text-align:left;font-size:13px}.table input,.table select{padding:7px;border:1px solid var(--line);border-radius:6px}.table button{padding:7px 12px;border:0;border-radius:6px;background:var(--ink);color:#fff;cursor:pointer;font-size:12px}.bulk-actions{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:16px;display:none;align-items:center;gap:10px;flex-wrap:wrap}.bulk-actions.show{display:flex}.bulk-actions button{padding:8px 16px;border:0;border-radius:7px;font-weight:600;cursor:pointer}.bulk-actions .btn-accept{background:var(--success);color:#fff}.bulk-actions .btn-ghost{background:transparent;border:1px solid var(--line)!important;color:var(--ink)}@media(max-width:760px){body.logged-out{display:block}.app{grid-template-columns:1fr}.sidebar{display:none}.cards{grid-template-columns:1fr}main{padding:16px}.filter-bar{flex-direction:column;align-items:stretch}.filter-bar input,.filter-bar select{min-width:100%}}
   </style>
 </head>
 <body class="logged-out">
@@ -22,12 +22,13 @@
       <button id="logout">Sign out</button>
     </div></aside>
     <main>
+      <div id="branchContext" class="branch-context hidden"></div>
       <div class="cards" id="cards"></div>
       <section id="content"></section>
     </main>
   </div>
   <script>
-    let token=localStorage.getItem('kape-admin-token'),refreshToken=localStorage.getItem('kape-admin-refresh-token'),userRole=localStorage.getItem('kape-admin-role'),currentView='dashboard',ordersLoading=false,lastOrderCount=0,selectedOrders=new Set(),orderFilters={status:'',table:'',payment:'',search:''};
+    let token=localStorage.getItem('kape-admin-token'),refreshToken=localStorage.getItem('kape-admin-refresh-token'),userRole=localStorage.getItem('kape-admin-role'),currentView='dashboard',ordersLoading=false,lastOrderCount=0,selectedOrders=new Set(),orderFilters={status:'',table:'',payment:'',search:''},activeBranchId=localStorage.getItem('kape-admin-branch'),activeBranches=[];
     const saveSession=b=>{token=b.token;refreshToken=b.refreshToken||null;userRole=b.user?.role||userRole;localStorage.setItem('kape-admin-token',token);if(refreshToken)localStorage.setItem('kape-admin-refresh-token',refreshToken);else localStorage.removeItem('kape-admin-refresh-token');if(userRole)localStorage.setItem('kape-admin-role',userRole)};
     const clearSession=()=>{token=null;refreshToken=null;userRole=null;localStorage.removeItem('kape-admin-token');localStorage.removeItem('kape-admin-refresh-token');localStorage.removeItem('kape-admin-role');location.reload()};
     const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -42,6 +43,26 @@
       }
       const b=await r.json();if(!r.ok)throw new Error(b.error||'Request failed');return b;
     };
+    const branchPath=path=>path+(path.includes('?')?'&':'?')+'branch_id='+encodeURIComponent(activeBranchId||'');
+    const activeBranchName=()=>activeBranches.find(branch=>branch.id===activeBranchId)?.name||'';
+    async function initializeBranchContext(){
+      activeBranches=await api('/api/branches');
+      const context=document.querySelector('#branchContext');
+      if(!activeBranches.length){context.textContent='No active branches are available.';context.classList.remove('hidden');return false}
+      if(!activeBranches.some(branch=>branch.id===activeBranchId))activeBranchId=activeBranches.find(branch=>branch.name.toLowerCase()==='main branch')?.id||activeBranches[0].id;
+      localStorage.setItem('kape-admin-branch',activeBranchId);
+      context.innerHTML=`<label for="activeBranchSelect">Working branch</label><select id="activeBranchSelect">${activeBranches.map(branch=>`<option value="${escapeHtml(branch.id)}" ${branch.id===activeBranchId?'selected':''}>${escapeHtml(branch.name)}</option>`).join('')}</select>`;
+      context.classList.remove('hidden');
+      document.querySelector('#activeBranchSelect').onchange=async event=>{
+        activeBranchId=event.target.value;localStorage.setItem('kape-admin-branch',activeBranchId);selectedOrders.clear();
+        try{await loadCurrentView()}catch(error){alert(error.message)}
+      };
+      return true;
+    }
+    async function loadCurrentView(){
+      const loaders={dashboard:loadDashboard,orders:loadOrders,products:loadProducts,tables:loadTables,promotions:loadPromotions,branches:loadBranches};
+      await loaders[currentView]();
+    }
     const formatElapsedTime=isoDate=>{
       const elapsed=Math.floor((Date.now()-new Date(isoDate).getTime())/1000);
       if(elapsed<60)return elapsed+'s';
@@ -50,8 +71,8 @@
     };
     document.querySelector('#login').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.currentTarget);try{const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:fd.get('email'),password:fd.get('password')})});const b=await r.json();if(!r.ok)throw new Error(b.error);saveSession(b);location.reload();}catch(err){alert(err.message)}};
     document.querySelector('#logout').onclick=clearSession;
-    if(token){document.body.classList.remove('logged-out');document.querySelector('#login').classList.add('hidden');document.querySelector('#app').classList.remove('hidden');if(userRole==='kitchen')document.querySelectorAll('.nav button[data-view]').forEach(button=>{if(!['dashboard','orders'].includes(button.dataset.view))button.hidden=true});if(userRole!=='admin')document.querySelector('[data-view="branches"]').hidden=true;loadDashboard().catch(e=>alert(e.message));}
-    async function loadDashboard(){const d=await api('/api/admin/dashboard');document.querySelector('#cards').innerHTML=`<div class="card">Total orders<strong>${d.totalOrders}</strong></div><div class="card">Active orders<strong>${d.activeOrders}</strong></div><div class="card">Paid sales<strong>₱${Number(d.totalSales).toFixed(2)}</strong></div>`;}
+    if(token){document.body.classList.remove('logged-out');document.querySelector('#login').classList.add('hidden');document.querySelector('#app').classList.remove('hidden');if(userRole==='kitchen')document.querySelectorAll('.nav button[data-view]').forEach(button=>{if(!['dashboard','orders'].includes(button.dataset.view))button.hidden=true});if(userRole!=='admin')document.querySelector('[data-view="branches"]').hidden=true;initializeBranchContext().then(ready=>ready?loadDashboard():null).catch(e=>alert(e.message));}
+    async function loadDashboard(){const d=await api(branchPath('/api/admin/dashboard'));document.querySelector('#cards').innerHTML=`<div class="card">Total orders · ${escapeHtml(activeBranchName())}<strong>${d.totalOrders}</strong></div><div class="card">Active orders<strong>${d.activeOrders}</strong></div><div class="card">Paid sales<strong>₱${Number(d.totalSales).toFixed(2)}</strong></div>`;}
     const transitions={pending:['accepted','rejected','cancelled'],accepted:['preparing','rejected','cancelled'],preparing:['ready'],ready:['completed'],completed:[],rejected:[],cancelled:[]};
     function orderItems(order){return order.items||order.order_items||[]}
     function orderItemDetails(item){
@@ -67,6 +88,7 @@
       ordersLoading=true;
       try{
         const params=new URLSearchParams();
+        params.set('branch_id',activeBranchId);
         if(orderFilters.status)params.append('status',orderFilters.status);
         if(orderFilters.table)params.append('table',orderFilters.table);
         if(orderFilters.payment)params.append('payment_status',orderFilters.payment);
@@ -76,7 +98,7 @@
         const newOrdersDetected=pendingOrders.length>lastOrderCount;
         lastOrderCount=pendingOrders.length;
         document.querySelector('#content').innerHTML=`<div class="orders">
-          <h2>Orders Management</h2>
+          <h2>Orders · ${escapeHtml(activeBranchName())}</h2>
           <div class="filter-bar">
             <input type="text" id="searchOrders" placeholder="Search by order number..." value="${escapeHtml(orderFilters.search)}">
             <select id="filterStatus">
@@ -143,7 +165,7 @@
         document.querySelectorAll('[data-order-action]').forEach(button=>button.onclick=async()=>{
           button.disabled=true;
           try{
-            await api('/api/orders/'+encodeURIComponent(button.dataset.orderAction),{method:'PATCH',body:JSON.stringify({status:button.dataset.status})});
+            await api(branchPath('/api/orders/'+encodeURIComponent(button.dataset.orderAction)),{method:'PATCH',body:JSON.stringify({status:button.dataset.status})});
             await loadOrders();
           }catch(error){alert(error.message);await loadOrders()}
         });
@@ -164,7 +186,7 @@
       btn.disabled=true;
       btn.textContent='Processing...';
       try{
-        const result=await api('/api/orders/bulk-accept',{method:'POST',body:JSON.stringify({orderIds:[...selectedOrders]})});
+        const result=await api('/api/orders/bulk-accept',{method:'POST',body:JSON.stringify({orderIds:[...selectedOrders],branchId:activeBranchId})});
         selectedOrders.clear();
         if(result.failed.length>0){
           alert(`Accepted ${result.accepted.length} order(s).\nFailed: ${result.failed.length}\n${result.failed.map(f=>f.reason).join('\n')}`);
@@ -177,7 +199,7 @@
     };
     async function loadProducts(){
       const ps=await api('/api/products');
-      document.querySelector('#content').innerHTML=`<div class="toolbar"><button id="newProduct">Add product</button></div><table class="table"><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Available</th><th></th></tr></thead><tbody>${ps.map(p=>`<tr><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.category)}</td><td>₱${Number(p.price).toFixed(2)}</td><td>${Number(p.stock)}</td><td>${p.available?'Yes':'No'}</td><td><button data-edit-product="${p.id}">Edit</button>${userRole==='admin'?` <button data-delete="${p.id}">Deactivate</button>`:''}</td></tr>`).join('')}</tbody></table>`;
+      document.querySelector('#content').innerHTML=`<h2>Products</h2><p>Product catalog, availability and stock are shared across branches.</p><div class="toolbar"><button id="newProduct">Add product</button></div><table class="table"><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Available</th><th></th></tr></thead><tbody>${ps.map(p=>`<tr><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.category)}</td><td>₱${Number(p.price).toFixed(2)}</td><td>${Number(p.stock)}</td><td>${p.available?'Yes':'No'}</td><td><button data-edit-product="${p.id}">Edit</button>${userRole==='admin'?` <button data-delete="${p.id}">Deactivate</button>`:''}</td></tr>`).join('')}</tbody></table>`;
       document.querySelector('#newProduct').onclick=async()=>{
         const name=prompt('Product name');if(!name)return;
         const category=prompt('Category (Coffee, Non-Coffee, Pastries, Meals)','Coffee');if(!category)return;
@@ -221,7 +243,7 @@
       document.querySelector('#newBranch').onclick=async()=>{
         const name=prompt('Business branch name');if(name===null)return;
         const location=prompt('Location','');if(location===null)return;
-        try{await api('/api/admin/branches',{method:'POST',body:JSON.stringify({name,location})});await loadBranches()}
+        try{const created=await api('/api/admin/branches',{method:'POST',body:JSON.stringify({name,location})});activeBranchId=created.id;localStorage.setItem('kape-admin-branch',activeBranchId);await initializeBranchContext();await loadBranches()}
         catch(error){alert(error.message)}
       };
       document.querySelectorAll('[data-edit-branch]').forEach(button=>button.onclick=async()=>{
@@ -232,34 +254,34 @@
         catch(error){alert(error.message)}
       });
       document.querySelectorAll('[data-branch-active]').forEach(input=>input.onchange=async()=>{
-        try{await api('/api/admin/branches/'+encodeURIComponent(input.dataset.branchActive),{method:'PATCH',body:JSON.stringify({is_active:input.checked})})}
+        try{await api('/api/admin/branches/'+encodeURIComponent(input.dataset.branchActive),{method:'PATCH',body:JSON.stringify({is_active:input.checked})});if(!input.checked&&input.dataset.branchActive===activeBranchId)await initializeBranchContext();await loadBranches()}
         catch(error){alert(error.message);await loadBranches()}
       });
     }
     async function loadTables(){
-      const ts=await api('/api/admin/tables');
+      const ts=await api(branchPath('/api/admin/tables'));
       document.querySelector('#content').innerHTML=`<div class="toolbar">${userRole==='admin'?'<button id="newTable">Register table</button>':''}<button id="downloadQr">Generate all QR codes</button></div><table class="table"><thead><tr><th>Number</th><th>Name</th><th>Active</th><th></th><th>QR</th></tr></thead><tbody>${ts.map(t=>`<tr><td>${escapeHtml(t.table_number)}</td><td>${escapeHtml(t.name||'')}</td><td><input type="checkbox" data-active="${t.id}" ${t.active?'checked':''}></td><td><button data-edit-table="${t.id}">Edit</button></td><td>${t.active?`<button data-qr="${escapeHtml(t.table_number)}">View QR</button>`:'—'}</td></tr>`).join('')}</tbody></table>`;
       if(userRole==='admin')document.querySelector('#newTable').onclick=async()=>{
         const tableNumber=prompt('Table number');if(!tableNumber)return;
-        try{await api('/api/admin/tables',{method:'POST',body:JSON.stringify({tableNumber,name:'Dine In Area'})});await loadTables()}
+        try{await api('/api/admin/tables',{method:'POST',body:JSON.stringify({tableNumber,name:'Dine In Area',branchId:activeBranchId})});await loadTables()}
         catch(error){alert(error.message)}
       };
       document.querySelectorAll('[data-active]').forEach(checkbox=>checkbox.onchange=async()=>{
-        try{await api('/api/admin/tables/'+encodeURIComponent(checkbox.dataset.active),{method:'PATCH',body:JSON.stringify({active:checkbox.checked})})}
+        try{await api(branchPath('/api/admin/tables/'+encodeURIComponent(checkbox.dataset.active)),{method:'PATCH',body:JSON.stringify({active:checkbox.checked})})}
         catch(error){alert(error.message);await loadTables()}
       });
       document.querySelectorAll('[data-edit-table]').forEach(button=>button.onclick=async()=>{
         const table=ts.find(item=>String(item.id)===button.dataset.editTable);
         const tableNumber=prompt('Table number',table.table_number);if(tableNumber===null)return;
         const name=prompt('Table name',table.name||'');if(name===null)return;
-        try{await api('/api/admin/tables/'+encodeURIComponent(table.id),{method:'PATCH',body:JSON.stringify({tableNumber,name})});await loadTables()}
+        try{await api(branchPath('/api/admin/tables/'+encodeURIComponent(table.id)),{method:'PATCH',body:JSON.stringify({tableNumber,name})});await loadTables()}
         catch(error){alert(error.message)}
       });
       document.querySelectorAll('[data-qr]').forEach(button=>button.onclick=async()=>{
         button.disabled=true;
         try{
           const tableNum=button.dataset.qr;
-          const qrData=await api('/api/admin/qr?tableNumber='+encodeURIComponent(tableNum)+'&baseUrl='+encodeURIComponent(location.origin));
+          const qrData=await api('/api/admin/qr?tableNumber='+encodeURIComponent(tableNum)+'&branch_id='+encodeURIComponent(activeBranchId)+'&baseUrl='+encodeURIComponent(location.origin));
           const modal=document.createElement('div');
           modal.className='qr-modal';
           modal.innerHTML=`<div class="qr-card"><h3>Table ${escapeHtml(tableNum)}</h3><p style="color:#666">${escapeHtml(qrData.name||'')}</p><img src="${qrData.dataUrl}" alt="QR code for table ${escapeHtml(tableNum)}"><div class="qr-actions"><a download="table-${encodeURIComponent(tableNum)}-qr.png" href="${qrData.dataUrl}">Download PNG</a><button class="close-qr btn-ghost">Close</button></div></div>`;
@@ -274,14 +296,14 @@
         const popup=window.open('about:blank','_blank');
         if(!popup){alert('Allow pop-ups to generate the table QR codes.');return}
         try{
-          const codes=await api('/api/admin/qr?baseUrl='+encodeURIComponent(location.origin));
+          const codes=await api('/api/admin/qr?branch_id='+encodeURIComponent(activeBranchId)+'&baseUrl='+encodeURIComponent(location.origin));
           popup.document.write(`<!doctype html><html><head><title>Table QR codes</title><style>body{font-family:Arial,sans-serif;padding:20px}button{padding:12px 24px;background:#2d241e;color:#fff;border:0;border-radius:8px;font-weight:700;cursor:pointer;margin-bottom:20px}.qr-item{display:inline-block;text-align:center;margin:20px;padding:16px;border:1px solid #ddd;border-radius:8px}img{width:260px;height:260px}@media print{button{display:none}.qr-item{break-inside:avoid}}</style></head><body><button onclick="window.print()">Print QR codes</button>${codes.map(code=>`<div class="qr-item"><img src="${code.dataUrl}"><br><strong>Table ${escapeHtml(code.table)}</strong><br><a download="table-${encodeURIComponent(code.table)}-qr.png" href="${code.dataUrl}">Download PNG</a></div>`).join('')}</body></html>`);
           popup.document.close();
         }catch(error){popup.close();alert(error.message)}
       };
     }
     async function loadPromotions(){const ps=await api('/api/admin/promotions');document.querySelector('#content').innerHTML=`<div class="toolbar">${userRole==='admin'?'<button id="newPromo">Create promotion</button>':''}</div><table class="table"><thead><tr><th>Code</th><th>Type</th><th>Value</th><th>Expires</th><th>Active</th></tr></thead><tbody>${ps.map(p=>`<tr><td>${escapeHtml(p.code)}</td><td>${escapeHtml(p.discount_type)}</td><td>${Number(p.discount_value)}</td><td>${escapeHtml(p.expires_at||'—')}</td><td>${p.active?'Yes':'No'}</td></tr>`).join('')}</tbody></table>`;if(userRole==='admin')document.querySelector('#newPromo').onclick=async()=>{const code=prompt('Promo code');if(!code)return;const value=prompt('Discount value','10');if(value===null)return;const discountValue=Number(value);const discountType=prompt('percent or fixed','percent');if(!['percent','fixed'].includes(discountType)||!Number.isFinite(discountValue)||discountValue<0||(discountType==='percent'&&discountValue>100)){alert('Enter a non-negative fixed amount or a percentage from 0 to 100.');return}try{await api('/api/admin/promotions',{method:'POST',body:JSON.stringify({code,discountType,discountValue,expiresAt:new Date(Date.now()+30*864e5).toISOString()})});await loadPromotions()}catch(error){alert(error.message)}};}
-    document.querySelectorAll('.nav button[data-view]').forEach(button=>button.onclick=()=>{document.querySelectorAll('.nav button[data-view]').forEach(item=>item.classList.remove('active'));button.classList.add('active');currentView=button.dataset.view;selectedOrders.clear();({dashboard:loadDashboard,orders:loadOrders,products:loadProducts,tables:loadTables,promotions:loadPromotions,branches:loadBranches}[currentView])().catch(error=>alert(error.message))});
+    document.querySelectorAll('.nav button[data-view]').forEach(button=>button.onclick=()=>{document.querySelectorAll('.nav button[data-view]').forEach(item=>item.classList.remove('active'));button.classList.add('active');currentView=button.dataset.view;selectedOrders.clear();loadCurrentView().catch(error=>alert(error.message))});
     setInterval(()=>{if(currentView==='orders')loadOrders().catch(error=>console.error(error))},10000);
   </script>
 </body>

@@ -8,6 +8,8 @@ const json = (body, status = 200) =>
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
   });
 
+const branchIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function clients() {
   const url = process.env.SUPABASE_URL;
   const secretKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -34,7 +36,7 @@ function assertNoError(error) {
 
 async function getOrder(service, id) {
   const { data: order, error } = await service.from("orders")
-    .select("*, tables(table_number)")
+    .select("*, tables(table_number), branches(name)")
     .eq("id", id)
     .maybeSingle();
   assertNoError(error);
@@ -45,7 +47,29 @@ async function getOrder(service, id) {
   ]);
   assertNoError(itemsError);
   assertNoError(historyError);
-  return { ...order, table_number: order.tables?.table_number || null, items, history };
+  return {
+    ...order,
+    table_number: order.tables?.table_number || null,
+    branch_name: order.branches?.name || "",
+    items,
+    history,
+  };
+}
+
+function requireBranchId(value) {
+  if (typeof value !== "string" || !branchIdPattern.test(value)) {
+    throw Object.assign(new Error("Select an active business branch"), { status: 400 });
+  }
+  return value;
+}
+
+async function requireActiveBranch(service, value) {
+  const id = requireBranchId(value);
+  const { data, error } = await service.from("branches")
+    .select("id,name").eq("id", id).eq("is_active", true).maybeSingle();
+  assertNoError(error);
+  if (!data) throw Object.assign(new Error("The selected business branch is unavailable"), { status: 404 });
+  return data;
 }
 
 async function cancelStripePayment(service, order) {
@@ -117,8 +141,8 @@ async function handle(request) {
   if (method === "GET" && route === "health") {
     try {
       const { service } = clients();
-      const requiredTables = ["categories", "products", "product_sizes", "product_options", "tables",
-        "promotions", "orders", "order_items", "payments", "order_status_history"];
+      const requiredTables = ["branches", "categories", "products", "product_sizes", "product_options",
+        "tables", "promotions", "orders", "order_items", "payments", "order_status_history"];
       const checks = await Promise.all(requiredTables.map(table => service.from(table).select("id").limit(1)));
       for (const { error } of checks) assertNoError(error);
       return json({ ready: true });
@@ -134,6 +158,13 @@ async function handle(request) {
   }
 
   const { service, publicClient } = clients();
+
+  if (method === "GET" && route === "branches") {
+    const { data, error } = await service.from("branches")
+      .select("id,name,location").eq("is_active", true).order("name");
+    assertNoError(error);
+    return json(data);
+  }
 
   if (method === "GET" && route === "categories") {
     const { data, error } = await service.from("categories").select("id,name,sort_order").order("sort_order").order("name");
@@ -169,23 +200,27 @@ async function handle(request) {
     const number = url.searchParams.get("number");
     const token = url.searchParams.get("token");
     if (!number || !token) return json({ valid: false, error: "Scan a valid table QR code or choose takeout" }, 400);
-    const { data, error } = await service.from("tables").select("id,table_number,name,active,qr_token")
+    const { data, error } = await service.from("tables")
+      .select("id,table_number,name,active,qr_token,branch_id,branches(name,is_active)")
       .eq("table_number", number).eq("qr_token", token).maybeSingle();
     assertNoError(error);
     if (!data) return json({ valid: false, error: "Invalid table QR code" }, 404);
-    if (!data.active) return json({ valid: false, error: "This table is not accepting orders" }, 410);
-    return json({ valid: true, table: data });
+    if (!data.active || !data.branches?.is_active) {
+      return json({ valid: false, error: "This table is not accepting orders" }, 410);
+    }
+    return json({ valid: true, table: { ...data, branch_name: data.branches.name } });
   }
 
   if (method === "GET" && route === "tables/qr") {
     const number = url.searchParams.get("number");
     const token = url.searchParams.get("token");
     if (!number || !token) return json({ error: "Scan a valid table QR code or choose takeout" }, 400);
-    const { data: table, error } = await service.from("tables").select("table_number,qr_token,active")
+    const { data: table, error } = await service.from("tables")
+      .select("table_number,qr_token,active,branch_id,branches(name,is_active)")
       .eq("table_number", number).eq("qr_token", token).maybeSingle();
     assertNoError(error);
     if (!table) return json({ error: "Invalid table QR code" }, 404);
-    if (!table.active) return json({ error: "This table is not accepting orders" }, 410);
+    if (!table.active || !table.branches?.is_active) return json({ error: "This table is not accepting orders" }, 410);
     const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
     if (!host) throw Object.assign(new Error("Cannot determine the application address to create the table QR code"), { status: 503 });
     const protocol = (request.headers.get("x-forwarded-proto") || "https").split(",")[0].trim();
@@ -194,6 +229,8 @@ async function handle(request) {
     target.searchParams.set("token", table.qr_token);
     return json({
       table: table.table_number,
+      branch_id: table.branch_id,
+      branch_name: table.branches.name,
       dataUrl: await QRCode.toDataURL(target.href, { width: 300, margin: 1 }),
     });
   }
@@ -218,6 +255,7 @@ async function handle(request) {
 
   if (route === "orders" && method === "GET") {
     const { service: staffService } = await requireStaff(request, ["staff", "admin", "kitchen"]);
+    const branch = await requireActiveBranch(staffService, url.searchParams.get("branch_id"));
     let query = staffService.from("orders")
       .select("id,order_number,status,payment_status,total,created_at,tables(table_number),order_items(id,name,quantity,customizations,special_instructions)");
     
@@ -227,6 +265,7 @@ async function handle(request) {
     const searchQuery = url.searchParams.get("search");
     
     if (statusFilter) query = query.eq("status", statusFilter);
+    query = query.eq("branch_id", branch.id);
     if (tableFilter) query = query.eq("tables.table_number", tableFilter);
     if (paymentFilter) query = query.eq("payment_status", paymentFilter);
     if (searchQuery) {
@@ -243,6 +282,7 @@ async function handle(request) {
   if (route === "orders/bulk-accept" && method === "POST") {
     const { service: staffService, user, role } = await requireStaff(request, ["staff", "admin", "kitchen"]);
     if (role === "kitchen") return json({ error: "Kitchen staff cannot accept orders" }, 403);
+    const branch = await requireActiveBranch(staffService, body.branchId);
     
     const orderIds = body.orderIds || [];
     if (!Array.isArray(orderIds) || orderIds.length === 0 || orderIds.length > 50) {
@@ -252,7 +292,7 @@ async function handle(request) {
     const outcomes = await Promise.all(orderIds.map(async orderId => {
       try {
         const { data: order, error: fetchError } = await staffService.from("orders")
-          .select("id,status,payment_status").eq("id", orderId).maybeSingle();
+          .select("id,status,payment_status,branch_id").eq("id", orderId).eq("branch_id", branch.id).maybeSingle();
         assertNoError(fetchError);
         
         if (!order) {
@@ -302,12 +342,13 @@ async function handle(request) {
   }
   if (orderMatch && method === "PATCH") {
     const { service: staffService, user, role } = await requireStaff(request, ["staff", "admin", "kitchen"]);
+    const branch = await requireActiveBranch(staffService, url.searchParams.get("branch_id"));
+    const order = await getOrder(staffService, orderMatch[1]);
+    if (!order || order.branch_id !== branch.id) return json({ error: "Order not found" }, 404);
     if (role === "kitchen" && !["preparing", "ready"].includes(body.status)) {
       return json({ error: "Kitchen staff can only update preparation status" }, 403);
     }
     if (["rejected", "cancelled"].includes(body.status)) {
-      const order = await getOrder(staffService, orderMatch[1]);
-      if (!order) return json({ error: "Order not found" }, 404);
       const transitions = {
         pending: ["accepted", "rejected", "cancelled"],
         accepted: ["preparing", "rejected", "cancelled"],
@@ -439,10 +480,12 @@ async function handle(request) {
 
   if (method === "GET" && route === "admin/dashboard") {
     const { service: staffService } = await requireStaff(request, ["staff", "admin", "kitchen"]);
+    const branch = await requireActiveBranch(staffService, url.searchParams.get("branch_id"));
     const [{ count: totalOrders, error: orderError }, { count: activeOrders, error: activeError }, { data: paid, error: paidError }] = await Promise.all([
-      staffService.from("orders").select("id", { count: "exact", head: true }),
-      staffService.from("orders").select("id", { count: "exact", head: true }).in("status", ["pending", "accepted", "preparing"]),
-      staffService.from("orders").select("total").eq("payment_status", "paid"),
+      staffService.from("orders").select("id", { count: "exact", head: true }).eq("branch_id", branch.id),
+      staffService.from("orders").select("id", { count: "exact", head: true })
+        .eq("branch_id", branch.id).in("status", ["pending", "accepted", "preparing"]),
+      staffService.from("orders").select("total").eq("branch_id", branch.id).eq("payment_status", "paid"),
     ]);
     assertNoError(orderError); assertNoError(activeError); assertNoError(paidError);
     return json({ totalOrders, activeOrders, totalSales: paid.reduce((sum, row) => sum + Number(row.total), 0) });
@@ -509,15 +552,19 @@ async function handle(request) {
 
   if (route === "admin/tables" && method === "GET") {
     const { service: staffService } = await requireStaff(request, ["admin", "staff"]);
-    const { data, error } = await staffService.from("tables").select("*").order("table_number");
+    const branch = await requireActiveBranch(staffService, url.searchParams.get("branch_id"));
+    const { data, error } = await staffService.from("tables")
+      .select("*").eq("branch_id", branch.id).order("table_number");
     assertNoError(error);
     return json(data);
   }
   if (route === "admin/tables" && method === "POST") {
     const { service: staffService } = await requireStaff(request, ["admin"]);
+    const branch = await requireActiveBranch(staffService, body.branchId);
     if (!String(body.tableNumber || "").trim()) return json({ error: "Table number is required" }, 400);
     const { data, error } = await staffService.from("tables").insert({
-      table_number: String(body.tableNumber).trim(), name: body.name || "", active: body.active !== false,
+      table_number: String(body.tableNumber).trim(), name: body.name || "", branch_id: branch.id,
+      active: body.active !== false,
     }).select("*").single();
     assertNoError(error);
     return json(data, 201);
@@ -526,6 +573,7 @@ async function handle(request) {
   const tableMatch = route.match(/^admin\/tables\/(\d+)$/);
   if (tableMatch && method === "PATCH") {
     const { service: staffService } = await requireStaff(request, ["admin", "staff"]);
+    const branch = await requireActiveBranch(staffService, url.searchParams.get("branch_id"));
     const update = {};
     if (body.tableNumber !== undefined) {
       update.table_number = String(body.tableNumber).trim();
@@ -533,7 +581,8 @@ async function handle(request) {
     }
     if (body.name !== undefined) update.name = String(body.name);
     if (body.active !== undefined) update.active = Boolean(body.active);
-    const { data, error } = await staffService.from("tables").update(update).eq("id", Number(tableMatch[1])).select("*").maybeSingle();
+    const { data, error } = await staffService.from("tables").update(update)
+      .eq("id", Number(tableMatch[1])).eq("branch_id", branch.id).select("*").maybeSingle();
     assertNoError(error);
     return data ? json(data) : json({ error: "Table not found" }, 404);
   }
@@ -586,7 +635,8 @@ async function handle(request) {
       if (!category) return json({ error: "Category not found" }, 400);
       update.category_id = category.id;
     }
-    const { data, error } = await staffService.from("products").update(update).eq("id", Number(productMatch[1])).select("*").maybeSingle();
+    const { data, error } = await staffService.from("products").update(update)
+      .eq("id", Number(productMatch[1])).select("*").maybeSingle();
     assertNoError(error);
     return data ? json(data) : json({ error: "Product not found" }, 404);
   }
@@ -633,6 +683,7 @@ async function handle(request) {
 
   if (route === "admin/qr" && method === "GET") {
     const { service: staffService } = await requireStaff(request, ["admin", "staff"]);
+    const branch = await requireActiveBranch(staffService, url.searchParams.get("branch_id"));
     const tableNumber = url.searchParams.get("tableNumber");
     const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
     const protocol = request.headers.get("x-forwarded-proto") || "https";
@@ -641,7 +692,8 @@ async function handle(request) {
     
     if (tableNumber) {
       const { data: table, error } = await staffService.from("tables")
-        .select("table_number,qr_token,name").eq("table_number", tableNumber).maybeSingle();
+        .select("table_number,qr_token,name").eq("table_number", tableNumber)
+        .eq("branch_id", branch.id).eq("active", true).maybeSingle();
       assertNoError(error);
       if (!table) return json({ error: "Table not found" }, 404);
       const target = `${baseUrl}/?table=${encodeURIComponent(table.table_number)}&token=${encodeURIComponent(table.qr_token)}`;
@@ -652,7 +704,8 @@ async function handle(request) {
       });
     }
     
-    const { data: tables, error } = await staffService.from("tables").select("table_number,qr_token").eq("active", true);
+    const { data: tables, error } = await staffService.from("tables")
+      .select("table_number,qr_token").eq("active", true).eq("branch_id", branch.id);
     assertNoError(error);
     const codes = await Promise.all(tables.map(async table => {
       const target = `${baseUrl}/?table=${encodeURIComponent(table.table_number)}&token=${encodeURIComponent(table.qr_token)}`;
