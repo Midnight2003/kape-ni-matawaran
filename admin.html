@@ -23,6 +23,54 @@
     .admin-loading-order span:last-child{width:70%}
     .admin-load-error{grid-column:1/-1;padding:14px;border:1px solid #e4b7b2;border-radius:8px;background:#fff1ef;color:#8a2a24}
     @media(prefers-reduced-motion:reduce){.admin-shimmer,.admin-loading-spinner{animation:none}}
+    .app{grid-template-columns:minmax(190px,250px) minmax(0,1fr)}
+    main,#content{min-width:0}
+    .table{display:block;max-width:100%;overflow-x:auto;white-space:nowrap}
+    @media(min-width:761px){
+      main{padding:clamp(20px,2.4vw,40px)}
+      .branch-context{flex-wrap:wrap}
+      .filter-bar input{min-width:min(240px,100%)}
+      .qr-modal{padding:20px}
+      .qr-modal .qr-card{width:min(420px,calc(100vw - 40px));max-height:90vh;overflow-y:auto}
+    }
+    @media(min-width:761px) and (max-width:1040px){
+      .app{grid-template-columns:190px minmax(0,1fr)}
+      .sidebar{padding:18px}
+      main{padding:20px}
+      .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+    }
+    @media(max-width:760px){
+      body.logged-out{display:grid;place-items:center;min-height:100vh;min-height:100svh;padding:16px}
+      .app{grid-template-columns:minmax(0,1fr)}
+      .sidebar{display:block;position:sticky;top:0;z-index:10;padding:10px 12px;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+      .brand{font-size:clamp(15px,4vw,19px);margin-bottom:7px}
+      .nav{display:flex;gap:6px;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;padding-bottom:3px}
+      .nav button{display:block;flex:0 0 auto;width:auto;min-height:44px;margin:0;padding:10px 12px;text-align:center;white-space:nowrap}
+      main{padding:clamp(12px,3vw,20px)}
+      .branch-context{flex-wrap:wrap}
+      .branch-context select{width:min(100%,360px);min-width:0}
+      .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+      .filter-bar{flex-direction:row;align-items:stretch}
+      .filter-bar input{flex:1 1 100%;min-width:0}
+      .filter-bar select,.filter-bar button{flex:1 1 140px;min-width:0}
+      .toolbar button,.filter-bar button,.order-actions button,.bulk-actions button{min-height:42px}
+      .order-head{gap:8px;flex-wrap:wrap}
+      .qr-modal{padding:12px}
+      .qr-modal .qr-card{width:min(420px,100%);max-height:92vh;overflow-y:auto;padding:clamp(14px,4vw,24px)}
+      .qr-modal img{width:min(240px,65vw);height:auto;aspect-ratio:1}
+    }
+    @media(max-width:480px){
+      .cards{grid-template-columns:minmax(0,1fr)}
+      .card{padding:clamp(13px,4vw,18px)}
+      .order{padding:12px}
+      .order-head>div{flex-wrap:wrap}
+      .order-timer{margin-left:0}
+      .bulk-actions{align-items:stretch}
+      .bulk-actions button{flex:1 1 100%}
+      .admin-loading-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+      .admin-loading-row span:last-child{width:100%}
+      .login{padding:clamp(20px,6vw,28px)}
+    }
   </style>
 </head>
 <body class="logged-out">
