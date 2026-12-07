@@ -1,5 +1,7 @@
 # Stripe Payment Integration Guide
 
+> Legacy documentation: Stripe is not offered for new customer orders. The current Philippine online-payment flow uses PayMongo; see [PAYMONGO_SETUP.md](PAYMONGO_SETUP.md). This guide only applies to any previously configured Stripe orders.
+
 ## 📌 Overview
 
 Stripe enables card payments and digital wallet payments (Apple Pay, Google Pay) in your Kape ni Jamie system. This is **optional** - the system works with cash payments without Stripe.

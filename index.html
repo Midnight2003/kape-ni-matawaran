@@ -348,6 +348,7 @@
     .choice { border:1px solid #e7dac7;border-radius:8px;padding:9px;margin:6px 0;display:flex;align-items:center;gap:8px;font:10px Arial,sans-serif; }
     .choice.selected { border:2px solid #805736;background:#fffaf2; }
     .choice input { accent-color:#79512f; }
+    .payment-note { margin:8px 0 0;color:#8d7b68;font:10px/1.45 Arial,sans-serif; }
     .detail-note { width:100%;min-height:56px;border:1px solid #e7dac7;border-radius:8px;padding:9px;font:10px Arial,sans-serif; }
     .stripe-box { min-height:80px; }
     .loading { padding:24px 10px;text-align:center;color:#8d7b68;font:11px Arial,sans-serif; }
@@ -555,7 +556,7 @@
 
     <section class="screen" id="screen7">
       <header class="topbar"><div class="brand"><div class="brand-mark">☕</div><div><strong>J.CRESCENT</strong><span>COFFEE &amp; BAKERY</span></div></div></header>
-      <div class="success"><div class="success-icon">✓</div><h1 id="confirmationHeading">Order received</h1><p id="confirmationMessage"></p><div class="success-number"><small>ORDER NUMBER</small><strong id="confirmationNumber"></strong></div><button class="full-button" onclick="openTracking()">TRACK MY ORDER</button></div>
+      <div class="success"><div class="success-icon">✓</div><h1 id="confirmationHeading">Order received</h1><p id="confirmationMessage"></p><div class="success-number"><small>ORDER NUMBER</small><strong id="confirmationNumber"></strong></div><div class="inline-error hidden" id="confirmationPaymentError" role="alert"></div><button class="full-button hidden" id="retryPayMongoButton" onclick="retryPayMongoPayment()">CONTINUE TO PAYMENT</button><button class="full-button" onclick="openTracking()">TRACK MY ORDER</button></div>
     </section>
 
     <section class="screen" id="screen8">
@@ -569,9 +570,9 @@
     const $=selector=>document.querySelector(selector);
     const money=value=>"₱"+Number(value||0).toFixed(2);
     const defaultImages={coffee:"https://images.unsplash.com/photo-1572442388796-11668a67e53d?auto=format&fit=crop&w=700&q=80",pastry:"https://images.unsplash.com/photo-1555507036-ab1f4038808a?auto=format&fit=crop&w=700&q=80",meal:"https://images.unsplash.com/photo-1528736235302-52922df5c122?auto=format&fit=crop&w=700&q=80",other:"https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=700&q=80"};
-    let categories=[],products=[],cart=[],activeCategory="All",orderType="takeout",tableNumber=null,tableToken=null,table=null,branches=[],selectedBranchId=localStorage.getItem("kape-customer-branch"),categoriesPromise=null;
+    let categories=[],products=[],cart=[],activeCategory=null,orderType="takeout",tableNumber=null,tableToken=null,table=null,branches=[],selectedBranchId=localStorage.getItem("kape-customer-branch"),categoriesPromise=null;
     let activeProduct=null,editingIndex=-1,selectedSizeId=null,selectedTemperature="Hot",selectedAddOns=new Set(),itemQuantity=1;
-    let discount=0,promoCode="",paymentMethods=null,selectedPayment="cash",activeOrder=null,pendingCardOrder=null,stripe=null,stripeElements=null,stripePaymentElement=null;
+    let discount=0,promoCode="",paymentMethods=null,selectedPayment="cash",activeOrder=null,pendingCardOrder=null,pendingPayMongoOrder=null,stripe=null,stripeElements=null,stripePaymentElement=null;
     try { cart=JSON.parse(localStorage.getItem("kape-cart")||"[]"); if(!Array.isArray(cart))cart=[]; } catch { cart=[]; }
 
     function showScreen(number){if(number===2)localStorage.setItem("kape-menu-opened","true");document.querySelectorAll(".screen").forEach(screen=>screen.classList.toggle("active",screen.id==="screen"+number));window.scrollTo(0,0);}
@@ -692,6 +693,10 @@
             showScreen(6);
           }
         }else if(activeOrder){
+          if(activeOrder.payment_method==="paymongo"&&activeOrder.payment_status!=="paid"&&activeOrder.status==="pending"){
+            pendingPayMongoOrder=activeOrder;
+            paymentMethods=await api("/api/payment-methods");
+          }
           cart=[];saveCart();renderConfirmation(activeOrder);showScreen(7);
         }
         await menuPromise;
@@ -737,8 +742,8 @@
       }
     };
     function renderCategories(){
-      const all=[{name:"All",icon:""}].concat(categories.map(category=>({name:category.name,icon:""})));
-      $("#categories").innerHTML=all.map(category=>`<button class="category ${activeCategory===category.name?"active":""}" data-category="${escapeHtml(category.name)}">${escapeHtml(category.name)}</button>`).join("");
+      if(activeCategory&&!categories.some(category=>category.name===activeCategory))activeCategory=null;
+      $("#categories").innerHTML=categories.map(category=>`<button class="category ${activeCategory===category.name?"active":""}" data-category="${escapeHtml(category.name)}">${escapeHtml(category.name)}</button>`).join("");
       $("#categories").querySelectorAll("button").forEach(button=>button.onclick=()=>{activeCategory=button.dataset.category;renderCategories();renderProducts();});
     }
     function availableUnits(product){
@@ -749,8 +754,8 @@
     }
     function renderProducts(){
       const query=$("#search").value.trim().toLowerCase();
-      const list=products.filter(product=>(activeCategory==="All"||product.category===activeCategory)&&(!query||product.name.toLowerCase().includes(query)||(product.description||"").toLowerCase().includes(query)));
-      $("#productHeading").textContent=activeCategory==="All"?"Best Sellers":activeCategory;
+      const list=products.filter(product=>(!activeCategory||product.category===activeCategory)&&(!query||product.name.toLowerCase().includes(query)||(product.description||"").toLowerCase().includes(query)));
+      $("#productHeading").textContent=activeCategory||"Menu";
       $("#productGrid").innerHTML=list.length?list.map(product=>{
         const image=fallbackImage(product),units=availableUnits(product),available=Boolean(product.available)&&units>0;
         const availabilityText=units===null?"Availability unavailable":units===0?"Sold out":"";
@@ -880,11 +885,14 @@
       try{
         paymentMethods=await api("/api/payment-methods");
         const available=[{id:"cash",label:"Pay at counter"}];
-        if(paymentMethods.card&&total()>0)available.unshift({id:"card",label:"Credit / debit card"});
+        if(paymentMethods.paymongo&&total()>=1)available.unshift({id:"paymongo",label:"Pay online · Card, GCash, Maya or QR Ph"});
+        const paymentNote=paymentMethods.paymongo
+          ?total()<1?'<p class="payment-note">Online payment requires an order total of at least PHP 1.00. Please pay at the counter for this order.</p>':""
+          :'<p class="payment-note">Online payment is under development. Please pay at the counter for now.</p>';
         selectedPayment=available[0].id;
-        $("#paymentOptions").innerHTML=available.map(method=>`<label class="choice ${method.id===selectedPayment?"selected":""}"><input type="radio" name="paymentMethod" value="${method.id}" ${method.id===selectedPayment?"checked":""}><span>${escapeHtml(method.label)}</span></label>`).join("");
-        $("#paymentOptions").querySelectorAll("input").forEach(input=>input.onchange=()=>{selectedPayment=input.value;$("#paymentOptions").querySelectorAll(".choice").forEach(choice=>choice.classList.toggle("selected",choice.querySelector("input").checked));$("#continueCheckout").textContent=selectedPayment==="card"?"CONTINUE TO PAYMENT":"PLACE ORDER";});
-        $("#continueCheckout").textContent=selectedPayment==="card"?"CONTINUE TO PAYMENT":"PLACE ORDER";
+        $("#paymentOptions").innerHTML=available.map(method=>`<label class="choice ${method.id===selectedPayment?"selected":""}"><input type="radio" name="paymentMethod" value="${method.id}" ${method.id===selectedPayment?"checked":""}><span>${escapeHtml(method.label)}</span></label>`).join("")+paymentNote;
+        $("#paymentOptions").querySelectorAll("input").forEach(input=>input.onchange=()=>{selectedPayment=input.value;$("#paymentOptions").querySelectorAll(".choice").forEach(choice=>choice.classList.toggle("selected",choice.querySelector("input").checked));$("#continueCheckout").textContent=selectedPayment==="paymongo"?"CONTINUE TO PAYMENT":"PLACE ORDER";});
+        $("#continueCheckout").textContent=selectedPayment==="paymongo"?"CONTINUE TO PAYMENT":"PLACE ORDER";
         $("#continueCheckout").disabled=false;
       }catch(error){setError($("#checkoutError"),error.message);$("#paymentOptions").innerHTML="";$("#continueCheckout").disabled=true;}
     }
@@ -896,13 +904,24 @@
       if(orderType==="dine-in"&&!table){setError($("#checkoutError"),"Scan an active table QR code before ordering dine-in.");return;}
       const button=$("#continueCheckout");button.disabled=true;button.textContent="PROCESSING…";setError($("#checkoutError"),"");
       try{
-        if(selectedPayment==="card"){
-          activeOrder=pendingCardOrder||await api("/api/orders",{method:"POST",body:JSON.stringify(orderPayload("card"))});
-          pendingCardOrder=activeOrder;
+        if(selectedPayment==="paymongo"){
+          if(pendingCardOrder){
+            const cancelled=await api("/api/orders/"+encodeURIComponent(pendingCardOrder.id)+"/cancel",{method:"POST"});
+            if(cancelled.status!=="cancelled")throw new Error("Cancel the unpaid card order before starting PayMongo checkout.");
+            pendingCardOrder=null;
+          }
+          activeOrder=pendingPayMongoOrder||await api("/api/orders",{method:"POST",body:JSON.stringify(orderPayload("paymongo"))});
+          pendingPayMongoOrder=activeOrder;
           localStorage.setItem("kape-active-order",activeOrder.id);
-          await prepareCardPayment(activeOrder);
-          showScreen(6);
+          const checkout=await api("/api/payments/create",{method:"POST",body:JSON.stringify({orderId:activeOrder.id})});
+          if(!checkout.checkoutUrl)throw new Error("PayMongo did not return a secure checkout link.");
+          location.assign(checkout.checkoutUrl);
         }else{
+          if(pendingPayMongoOrder){
+            const cancelled=await api("/api/orders/"+encodeURIComponent(pendingPayMongoOrder.id)+"/cancel",{method:"POST"});
+            if(cancelled.status!=="cancelled")throw new Error("Cancel the unpaid PayMongo order before placing a counter-payment order.");
+            pendingPayMongoOrder=null;localStorage.removeItem("kape-active-order");
+          }
           if(pendingCardOrder){
             const cancelled=await api("/api/orders/"+encodeURIComponent(pendingCardOrder.id)+"/cancel",{method:"POST"});
             if(cancelled.status!=="cancelled")throw new Error("Cancel the unpaid card order before placing a counter-payment order.");
@@ -926,9 +945,19 @@
             $("#payButton").disabled=true;
             showScreen(6);
           }
+        }else if(pendingPayMongoOrder){
+          const current=await api("/api/orders/"+encodeURIComponent(pendingPayMongoOrder.id)).catch(()=>null);
+          if(current?.status==="cancelled"||current?.status==="rejected"){
+            activeOrder=null;pendingPayMongoOrder=null;localStorage.removeItem("kape-active-order");
+            setError($("#checkoutError"),"The unpaid PayMongo order was cancelled. Your cart is unchanged; try again.");
+          }else{
+            pendingPayMongoOrder=current||pendingPayMongoOrder;
+            activeOrder=pendingPayMongoOrder;
+            setError($("#checkoutError"),error.message+" Try again to continue to payment, or cancel the unpaid order from order tracking.");
+          }
         }else setError($("#checkoutError"),error.message);
       }
-      finally{button.disabled=false;button.textContent=selectedPayment==="card"?"CONTINUE TO PAYMENT":"PLACE ORDER";}
+      finally{button.disabled=false;button.textContent=selectedPayment==="paymongo"?"CONTINUE TO PAYMENT":"PLACE ORDER";}
     }
     let stripeSdkPromise=null;
     function loadStripe(){
@@ -982,17 +1011,32 @@
       }catch(error){setError($("#paymentError"),error.message);}
       finally{button.disabled=false;}
     }
+    async function retryPayMongoPayment(){
+      const button=$("#retryPayMongoButton");button.disabled=true;setError($("#confirmationPaymentError"),"");
+      try{
+        if(!activeOrder||activeOrder.payment_method!=="paymongo")throw new Error("There is no PayMongo order to continue.");
+        const checkout=await api("/api/payments/create",{method:"POST",body:JSON.stringify({orderId:activeOrder.id})});
+        if(!checkout.checkoutUrl)throw new Error("PayMongo did not return a secure checkout link.");
+        location.assign(checkout.checkoutUrl);
+      }catch(error){setError($("#confirmationPaymentError"),error.message);}
+      finally{button.disabled=false;}
+    }
     function completeOrder(order){
       activeOrder=order;localStorage.setItem("kape-active-order",order.id);
-      pendingCardOrder=null;
+      pendingCardOrder=null;pendingPayMongoOrder=null;
       cart=[];discount=0;promoCode="";localStorage.removeItem("kape-cart");renderCart();renderConfirmation(order);showScreen(7);
     }
     function renderConfirmation(order){
       const status=order.status||"pending";
       $("#confirmationHeading").textContent=["cancelled","rejected"].includes(status)?"Order "+status:order.payment_status==="pending"?"Order received":"Order confirmed";
       const estimate=Number(order.estimated_minutes);
-      $("#confirmationMessage").textContent=`${order.order_type==="dine-in"?"Table "+(order.table_number||table?.table_number||""):"Takeout"} · ${order.branch_name||branches.find(branch=>branch.id===order.branch_id)?.name||""} · ${money(order.total)} · ${order.payment_method==="card"?"Payment: "+order.payment_status:"Pay at counter"} · ${Number.isFinite(estimate)&&estimate>0?"Estimated preparation "+estimate+" minutes":"Estimated preparation time unavailable"}.`;
+      const paymentMessage=order.payment_method==="paymongo"&&order.payment_status!=="paid"&&!paymentMethods?.paymongo
+        ?"Online payment is under development"
+        :["card","stripe","paymongo"].includes(order.payment_method)?`Payment: ${order.payment_status}`:"Pay at counter";
+      $("#confirmationMessage").textContent=`${order.order_type==="dine-in"?"Table "+(order.table_number||table?.table_number||""):"Takeout"} · ${order.branch_name||branches.find(branch=>branch.id===order.branch_id)?.name||""} · ${money(order.total)} · ${paymentMessage} · ${Number.isFinite(estimate)&&estimate>0?"Estimated preparation "+estimate+" minutes":"Estimated preparation time unavailable"}.`;
       $("#confirmationNumber").textContent=order.order_number||order.id;
+      setError($("#confirmationPaymentError"),"");
+      $("#retryPayMongoButton").classList.toggle("hidden",order.payment_method!=="paymongo"||order.payment_status==="paid"||status!=="pending"||!paymentMethods?.paymongo);
     }
     function openTracking(){showScreen(8);loadTracking();}
     async function loadTracking(){

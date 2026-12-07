@@ -17,26 +17,30 @@
 - [x] Revalidate promotions when cart contents change
 - [x] Support editing cart customizations and displaying kitchen order details
 - [x] Add product/table editing, downloadable QR links and role-aware staff navigation
-- [x] Add Stripe sandbox PaymentIntent and webhook foundation
+- [x] Retain legacy Stripe PaymentIntent and webhook compatibility
+- [x] Add PayMongo hosted checkout and signed webhook support to local and Vercel APIs
+- [x] Keep online payments disabled by default and tell customers they are under development
 - [x] Test invalid-table order rejection
 - [x] Test promotional code validation
 - [x] Test authenticated order status update
 - [x] Replace wireframe customer page with a real responsive ordering interface
 - [x] Verify database-backed cart, checkout, confirmation and tracking workflows
 - [x] Verify staff authentication and dashboard
-- [ ] Run Stripe sandbox payment flow with configured test keys and webhook
+- [x] Test synthetic PayMongo webhooks for signatures, order references, amounts and currency
+- [ ] When online payments are ready, review and apply the PayMongo Supabase webhook migration to the confirmed project
+- [ ] When online payments are ready, run PayMongo sandbox checkout and webhook flow
 - [ ] Add product image upload storage
 - [ ] Add dedicated kitchen-only navigation view
 - [x] Add focused isolated API workflow tests for QR, customization, status transitions and cancellation
 - [x] Add Vercel serverless API backed by Supabase Postgres and Auth
-- [x] Add transactional production schema, server-side role checks and Stripe webhook verification
+- [x] Add transactional production schema, server-side role checks and signed payment webhooks
 - [x] Document Vercel deployment and environment configuration
 - [x] Create dedicated Supabase project and apply/verify production schema migrations
 - [x] Link Vercel project to GitHub repository
 - [x] Configure public Supabase URL and publishable key for Production and Development
 - [x] Verify Vercel static serving and `/api/*` rewrite locally
 - [x] Trigger and verify an initial protected Vercel Production deployment
-- [ ] Add the server-only Supabase key and optional Stripe sandbox secrets; configure Preview if needed
+- [ ] Add the server-only Supabase key; configure Preview if needed
 - [ ] Disable Vercel SSO protection after backend setup; verify public production health
 - [ ] Disable public Auth signups; provision the initial staff account and real menu/table/promotion data
-- [ ] Run production-like customer, staff and Stripe sandbox tests
+- [ ] Run production-like customer and staff tests; add PayMongo sandbox tests only when online payments are ready

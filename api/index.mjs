@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import Stripe from "stripe";
 import QRCode from "qrcode";
 import { calculateAvailableCups } from "./recipe-availability.mjs";
@@ -84,25 +85,82 @@ async function requireActiveBranch(service, value) {
   return data;
 }
 
-async function cancelStripePayment(service, order) {
+function payMongoConfigured() {
+  return process.env.PAYMONGO_ENABLED?.toLowerCase() === "true"
+    && Boolean(process.env.PAYMONGO_SECRET_KEY && process.env.PAYMONGO_WEBHOOK_SECRET);
+}
+
+function payMongoUnavailableMessage() {
+  return process.env.PAYMONGO_ENABLED?.toLowerCase() === "true"
+    ? "PayMongo online payment is not configured"
+    : "Online payment is under development. Please pay at the counter for now.";
+}
+
+function payMongoSignatureValid(rawBody, signatureHeader, secret) {
+  const parts = Object.fromEntries(String(signatureHeader || "").split(",").map(part => {
+    const separator = part.indexOf("=");
+    return separator < 0 ? ["", ""] : [part.slice(0, separator).trim(), part.slice(separator + 1).trim()];
+  }));
+  const signatures = parts.te || parts.li ? [parts.te, parts.li].filter(Boolean) : [String(signatureHeader || "").trim()];
+  const signedBodies = [rawBody];
+  if (parts.t) signedBodies.unshift(`${parts.t}.${rawBody}`);
+  return signatures.some(signature => {
+    if (!/^[a-f0-9]{64}$/i.test(signature)) return false;
+    const actual = Buffer.from(signature, "hex");
+    return signedBodies.some(body => timingSafeEqual(createHmac("sha256", secret).update(body).digest(), actual));
+  });
+}
+
+function payMongoEvent(payload) {
+  const envelope = payload?.type ? payload : payload?.data || payload;
+  const delivery = envelope?.type === "send.webhook" ? envelope.data : envelope;
+  return {
+    type: delivery?.type || delivery?.attributes?.type,
+    session: delivery?.data || delivery?.attributes?.data,
+  };
+}
+
+function payMongoErrorMessage(payload) {
+  return payload?.errors?.[0]?.detail || "PayMongo could not complete the request";
+}
+
+async function cancelOrderPayment(service, order) {
   const { data: payment, error } = await service.from("payments")
-    .select("provider_reference").eq("order_id", order.id).eq("provider", "stripe")
+    .select("provider,provider_reference").eq("order_id", order.id).in("provider", ["stripe", "paymongo"])
     .not("provider_reference", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
   assertNoError(error);
   if (!payment?.provider_reference) return;
-  if (!process.env.STRIPE_SECRET_KEY) {
-    throw Object.assign(new Error("Online payment cancellation is unavailable"), { status: 503 });
-  }
-  const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
-  try {
-    const intent = await stripe.paymentIntents.retrieve(payment.provider_reference);
-    if (intent.status === "succeeded" || intent.status === "processing") {
-      throw Object.assign(new Error("Payment is still processing and cannot be cancelled yet"), { status: 409 });
+  if (payment.provider === "stripe") {
+    if (!process.env.STRIPE_SECRET_KEY) {
+      throw Object.assign(new Error("Online payment cancellation is unavailable"), { status: 503 });
     }
-    if (intent.status !== "canceled") await stripe.paymentIntents.cancel(payment.provider_reference);
-  } catch (error) {
-    if (error.status) throw error;
-    throw Object.assign(new Error("The online payment could not be cancelled; please retry"), { status: 409 });
+    const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+    try {
+      const intent = await stripe.paymentIntents.retrieve(payment.provider_reference);
+      if (intent.status === "succeeded" || intent.status === "processing") {
+        throw Object.assign(new Error("Payment is still processing and cannot be cancelled yet"), { status: 409 });
+      }
+      if (intent.status !== "canceled") await stripe.paymentIntents.cancel(payment.provider_reference);
+    } catch (error) {
+      if (error.status) throw error;
+      throw Object.assign(new Error("The online payment could not be cancelled; please retry"), { status: 409 });
+    }
+  } else if (payment.provider === "paymongo") {
+    if (!process.env.PAYMONGO_SECRET_KEY) {
+      throw Object.assign(new Error("Online payment cancellation is unavailable"), { status: 503 });
+    }
+    const response = await fetch(`https://api.paymongo.com/v1/checkout_sessions/${encodeURIComponent(payment.provider_reference)}/expire`, {
+      method: "POST",
+      headers: { Authorization: `Basic ${Buffer.from(`${process.env.PAYMONGO_SECRET_KEY}:`).toString("base64")}` },
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw Object.assign(new Error(payMongoErrorMessage(result)), { status: 409 });
+    }
+    const { error: updateError } = await service.from("payments").update({
+      status: "expired", raw_response: result, updated_at: new Date().toISOString(),
+    }).eq("provider", "paymongo").eq("provider_reference", payment.provider_reference);
+    assertNoError(updateError);
   }
 }
 
@@ -307,6 +365,15 @@ async function handle(request) {
   }
 
   if (method === "POST" && route === "orders") {
+    const paymentMethod = String(body.paymentMethod || "cash").toLowerCase();
+    if (!["cash", "card", "paymongo"].includes(paymentMethod)) return json({ error: "Invalid payment method" }, 400);
+    if (paymentMethod === "paymongo" && !payMongoConfigured()) {
+      return json({ error: payMongoUnavailableMessage() }, 503);
+    }
+    if (paymentMethod === "card" && (!process.env.STRIPE_SECRET_KEY || !process.env.STRIPE_PUBLISHABLE_KEY)) {
+      return json({ error: "Card payment is not available" }, 503);
+    }
+    body.paymentMethod = paymentMethod;
     const { data: orderId, error } = await service.rpc("create_order", { p_payload: body });
     assertNoError(error);
     const order = await getOrder(service, orderId);
@@ -391,7 +458,7 @@ async function handle(request) {
     if (!order) return json({ error: "Order not found" }, 404);
     if (order.status !== "pending") return json({ error: "Only pending orders can be cancelled" }, 409);
     if (order.payment_status === "paid") return json({ error: "A paid order cannot be cancelled" }, 409);
-    await cancelStripePayment(service, order);
+    await cancelOrderPayment(service, order);
     const { error } = await service.rpc("cancel_unpaid_order", { p_order_id: order.id });
     assertNoError(error);
     return json(await getOrder(service, order.id));
@@ -421,7 +488,7 @@ async function handle(request) {
       if (order.payment_status === "paid" || order.payment_status === "pending") {
         return json({ error: "Orders with a paid or active payment cannot be rejected or cancelled" }, 409);
       }
-      await cancelStripePayment(staffService, order);
+      await cancelOrderPayment(staffService, order);
       const { error: cancelError } = await staffService.rpc("cancel_unpaid_order", { p_order_id: order.id });
       assertNoError(cancelError);
       if (body.status === "rejected") {
@@ -483,15 +550,72 @@ async function handle(request) {
 
   if (method === "GET" && route === "payment-methods") {
     const configured = Boolean(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_PUBLISHABLE_KEY);
-    return json({ cash: true, card: configured, digitalWallet: configured, publishableKey: configured ? process.env.STRIPE_PUBLISHABLE_KEY : null });
+    return json({ cash: true, card: configured, digitalWallet: configured, paymongo: payMongoConfigured(), publishableKey: configured ? process.env.STRIPE_PUBLISHABLE_KEY : null });
   }
 
   if (method === "POST" && route === "payments/create") {
+    const order = await getOrder(service, body.orderId);
+    if (!order) return json({ error: "Order not found" }, 404);
+    if (order.payment_method === "paymongo") {
+      if (!payMongoConfigured()) return json({ error: payMongoUnavailableMessage() }, 503);
+      if (order.status !== "pending" || order.payment_status === "paid") {
+        return json({ error: "This order is not awaiting PayMongo payment" }, 409);
+      }
+      if (Number(order.total) < 1) return json({ error: "PayMongo checkout requires an order total of at least PHP 1.00" }, 400);
+      const { data: existing, error: existingError } = await service.from("payments")
+        .select("provider_reference,status,raw_response").eq("order_id", order.id)
+        .eq("provider", "paymongo").order("created_at", { ascending: false }).limit(1).maybeSingle();
+      assertNoError(existingError);
+      const existingCheckoutUrl = existing?.raw_response?.data?.attributes?.checkout_url;
+      if (existing?.status !== "expired" && existingCheckoutUrl) {
+        return json({ checkoutUrl: existingCheckoutUrl });
+      }
+
+      const returnUrl = new URL("/", request.url);
+      returnUrl.searchParams.set("orderId", order.id);
+      const response = await fetch("https://api.paymongo.com/v2/checkout_sessions", {
+        method: "POST",
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${process.env.PAYMONGO_SECRET_KEY}:`).toString("base64")}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          data: {
+            attributes: {
+              line_items: [{
+                currency: "PHP",
+                amount: Math.round(Number(order.total) * 100),
+                name: `Order ${order.order_number}`,
+                quantity: 1,
+              }],
+              payment_method_types: ["card", "gcash", "paymaya", "qrph"],
+              reference_number: order.id,
+              success_url: returnUrl.toString(),
+              cancel_url: returnUrl.toString(),
+            },
+          },
+        }),
+      });
+      const session = await response.json().catch(() => null);
+      if (!response.ok) throw Object.assign(new Error(payMongoErrorMessage(session)), { status: 502 });
+      const checkoutUrl = session?.data?.attributes?.checkout_url;
+      const sessionId = session?.data?.id;
+      if (!checkoutUrl || !sessionId) {
+        throw Object.assign(new Error("PayMongo did not return a valid checkout session"), { status: 502 });
+      }
+      const { error: paymentError } = await service.from("payments").upsert({
+        order_id: order.id, provider: "paymongo", provider_reference: sessionId,
+        amount: Number(order.total), status: "active", raw_response: session,
+      }, { onConflict: "provider_reference" });
+      assertNoError(paymentError);
+      const { error: orderUpdateError } = await service.from("orders")
+        .update({ payment_status: "pending", updated_at: new Date().toISOString() }).eq("id", order.id);
+      assertNoError(orderUpdateError);
+      return json({ checkoutUrl });
+    }
     if (!process.env.STRIPE_SECRET_KEY || !process.env.STRIPE_PUBLISHABLE_KEY) {
       return json({ error: "Online payment is not configured" }, 503);
     }
-    const order = await getOrder(service, body.orderId);
-    if (!order) return json({ error: "Order not found" }, 404);
     if (order.status !== "pending" || order.payment_status === "paid" || order.payment_method !== "card") {
       return json({ error: "This order is not awaiting card payment" }, 409);
     }
@@ -520,6 +644,29 @@ async function handle(request) {
   }
 
   if (method === "POST" && route === "payments/webhook") {
+    const payMongoSignature = request.headers.get("x-paymongo-signature");
+    if (payMongoSignature) {
+      if (!process.env.PAYMONGO_WEBHOOK_SECRET) return json({ error: "PayMongo webhook is not configured" }, 503);
+      const rawBody = await request.text();
+      if (!payMongoSignatureValid(rawBody, payMongoSignature, process.env.PAYMONGO_WEBHOOK_SECRET)) {
+        return json({ error: "Invalid PayMongo webhook signature" }, 400);
+      }
+      let event;
+      try {
+        event = JSON.parse(rawBody);
+      } catch {
+        return json({ error: "Invalid PayMongo webhook payload" }, 400);
+      }
+      const { type, session } = payMongoEvent(event);
+      if (type === "checkout_session.payment.paid") {
+        if (!session?.id) return json({ error: "PayMongo checkout session is missing" }, 400);
+        const { error } = await service.rpc("record_paymongo_event", {
+          p_checkout_session_id: session.id, p_event: event,
+        });
+        assertNoError(error);
+      }
+      return json({ received: true });
+    }
     if (!process.env.STRIPE_SECRET_KEY || !process.env.STRIPE_WEBHOOK_SECRET) return json({ error: "Stripe webhook is not configured" }, 503);
     const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
     const signature = request.headers.get("stripe-signature");

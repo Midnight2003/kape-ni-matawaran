@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
 const fs = require("node:fs");
@@ -68,6 +69,9 @@ before(async () => {
       ADMIN_PASSWORD: adminPassword,
       KAPE_DB_PATH: dbPath,
       PORT: String(port),
+      PAYMONGO_ENABLED: "false",
+      PAYMONGO_SECRET_KEY: "sk_test_workflow_dummy",
+      PAYMONGO_WEBHOOK_SECRET: "whsk_workflow_test_secret",
     },
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -127,6 +131,100 @@ test("health and table QR endpoints report database readiness and active table Q
 
   const invalid = await request("/api/tables/qr?number=05&token=not-a-table-token");
   assert.equal(invalid.status, 404);
+});
+
+test("online payments are disabled by default while counter payment remains available", async () => {
+  const methods = await request("/api/payment-methods");
+  assert.equal(methods.status, 200);
+  assert.equal(methods.body.cash, true);
+  assert.equal(methods.body.paymongo, false);
+
+  const online = await request("/api/orders", {
+    method: "POST",
+    body: JSON.stringify({
+      branchId: mainBranchId,
+      orderType: "takeout",
+      paymentMethod: "paymongo",
+      items: [{ productId: 2, quantity: 1 }],
+    }),
+  });
+  assert.equal(online.status, 503);
+  assert.match(online.body.error, /under development/i);
+
+  const cash = await createTakeoutOrder(2);
+  assert.equal(cash.status, 201);
+  db.prepare("UPDATE orders SET payment_method='paymongo' WHERE id=?").run(cash.body.id);
+  const session = await request("/api/payments/create", {
+    method: "POST",
+    body: JSON.stringify({ orderId: cash.body.id }),
+  });
+  assert.equal(session.status, 503);
+  assert.match(session.body.error, /under development/i);
+});
+
+test("PayMongo webhook verifies signatures and matches the PHP payment amount before settling an order", async () => {
+  const created = await request("/api/orders", {
+    method: "POST",
+    body: JSON.stringify({
+      branchId: mainBranchId,
+      orderType: "takeout",
+      paymentMethod: "cash",
+      items: [{ productId: 1, quantity: 1, addOnIds: [requiredAddonId] }],
+    }),
+  });
+  assert.equal(created.status, 201);
+  const order = created.body;
+  const sessionId = "cs_test_workflow_001";
+  db.prepare("UPDATE orders SET payment_method='paymongo',payment_status='pending' WHERE id=?").run(order.id);
+  db.prepare(`INSERT INTO payments (order_id,provider,provider_reference,amount,status,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?)`).run(order.id, "paymongo", sessionId, order.total, "active",
+    new Date().toISOString(), new Date().toISOString());
+
+  function makeEvent(amount, currency = "PHP") {
+    return {
+      event_type: "send.webhook",
+      data: {
+        type: "checkout_session.payment.paid",
+        resource: "checkout_session",
+        data: {
+          id: sessionId,
+          type: "checkout_session",
+          attributes: {
+            reference_number: order.id,
+            payments: [{ attributes: { status: "paid", amount, currency } }],
+          },
+        },
+      },
+    };
+  }
+  async function sendEvent(event, validSignature) {
+    const rawBody = JSON.stringify(event);
+    const signature = validSignature
+      ? crypto.createHmac("sha256", "whsk_workflow_test_secret").update(rawBody).digest("hex")
+      : "0".repeat(64);
+    return request("/api/payments/webhook", {
+      method: "POST",
+      headers: { "x-paymongo-signature": signature },
+      body: rawBody,
+    });
+  }
+
+  const invalidSignature = await sendEvent(makeEvent(Math.round(order.total * 100)), false);
+  assert.equal(invalidSignature.status, 400);
+  assert.equal(db.prepare("SELECT payment_status FROM orders WHERE id=?").get(order.id).payment_status, "pending");
+
+  const wrongAmount = await sendEvent(makeEvent(Math.round(order.total * 100) + 1), true);
+  assert.equal(wrongAmount.status, 400);
+  assert.equal(db.prepare("SELECT payment_status FROM orders WHERE id=?").get(order.id).payment_status, "pending");
+
+  const wrongCurrency = await sendEvent(makeEvent(Math.round(order.total * 100), "USD"), true);
+  assert.equal(wrongCurrency.status, 400);
+  assert.equal(db.prepare("SELECT payment_status FROM orders WHERE id=?").get(order.id).payment_status, "pending");
+
+  const paid = await sendEvent(makeEvent(Math.round(order.total * 100)), true);
+  assert.equal(paid.status, 200);
+  assert.equal(db.prepare("SELECT payment_status FROM orders WHERE id=?").get(order.id).payment_status, "paid");
+  assert.equal(db.prepare("SELECT status FROM payments WHERE provider_reference=?").get(sessionId).status, "paid");
 });
 
 test("takeout requires a branch and each branch can reuse table numbers with its own QR", async () => {

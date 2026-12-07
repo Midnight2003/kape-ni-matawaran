@@ -1,6 +1,6 @@
 # Kape ni Matawaran
 
-QR-based café ordering application with a responsive customer menu, staff console, transactional ordering, and Stripe Payment Element support.
+QR-based café ordering application with a responsive customer menu, staff console, transactional ordering, and cash-at-counter checkout. Online payments are under development and disabled by default.
 
 ## Runtime options
 
@@ -17,13 +17,12 @@ The dedicated production project is already created and migrated:
 - Region: Singapore (`ap-southeast-1`)
 - Project URL: `https://sbxlxjjoesedqhwrehqc.supabase.co`
 
-Both committed migrations are applied. To link the repository and verify migration history:
+The existing baseline migrations are applied. The PayMongo webhook migration is pending; online payments are under development, so do not apply that migration or run `supabase db push` yet. To link the repository and inspect migration history:
 
 ```powershell
 npx supabase login
 npx supabase link --project-ref sbxlxjjoesedqhwrehqc
 npx supabase migration list
-npx supabase db push
 ```
 
 The migrations create the schema, role records, RLS restrictions, indexes, and transactional order/payment functions. They do not insert café products or tables; add real menu inventory, active tables, and promotion data through staff workflows or the Supabase dashboard. Disable public signups in Supabase Auth. Create staff users through Auth, then assign a role in the SQL editor using the Auth user's UUID:
@@ -48,15 +47,15 @@ Set these project environment variables for Preview and Production:
 | `SUPABASE_URL` | Yes | Supabase project URL |
 | `SUPABASE_PUBLISHABLE_KEY` | Yes | Supabase publishable key (legacy `SUPABASE_ANON_KEY` is also accepted) |
 | `SUPABASE_SECRET_KEY` | Yes | Server-only Supabase secret key (legacy `SUPABASE_SERVICE_ROLE_KEY` is also accepted) |
-| `STRIPE_SECRET_KEY` | For card payments | Stripe test key for sandbox; live key only for production payments |
-| `STRIPE_PUBLISHABLE_KEY` | For card payments | Matching Stripe publishable key |
-| `STRIPE_WEBHOOK_SECRET` | For card payments | Signing secret for the deployed webhook endpoint |
+| `PAYMONGO_ENABLED` | No | Keep `false` (the default) while online payments are under development |
+| `PAYMONGO_SECRET_KEY` | Not yet | Only needed after PayMongo is enabled |
+| `PAYMONGO_WEBHOOK_SECRET` | Not yet | Only needed after PayMongo is enabled |
 
 Never use a `NEXT_PUBLIC_*` variable for the Supabase secret key. Keep all secret values in Vercel's encrypted environment settings, not in source control or browser code. Redeploy after setting or changing environment variables.
 
-`SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` are already configured for Vercel Production and Development. Add the remaining server-only Supabase and Stripe values in Vercel Project Settings → Environment Variables. Configure Preview values separately if using Preview deployments.
+`SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` are already configured for Vercel Production and Development. Add the remaining server-only Supabase values in Vercel Project Settings → Environment Variables. Do not configure PayMongo keys or a webhook yet; the app only offers payment at the counter for now.
 
-In Stripe, configure a webhook to send `payment_intent.succeeded` and `payment_intent.payment_failed` to `https://YOUR_DOMAIN/api/payments/webhook`. Card payments remain pending until the server verifies the signed webhook and confirms the amount and currency against the saved order.
+The checkout tells customers that online payment is under development. The backend rejects online checkout requests unless PayMongo is explicitly enabled and fully configured. See [PAYMONGO_SETUP.md](PAYMONGO_SETUP.md) for deferred activation steps.
 
 ### 3. Smoke-test the deployment
 
@@ -64,7 +63,7 @@ In Stripe, configure a webhook to send `payment_intent.succeeded` and `payment_i
 - Open `/` and confirm the menu loads from Supabase; the menu remains empty until real products are entered.
 - Check `/admin.html` staff sign-in with an Auth user that has a `staff_profiles` role.
 - Register/activate tables before printing QR codes. QR URLs include a unique token and reject inactive or invalid tables.
-- Test online payments using Stripe test credentials and a test webhook before enabling live keys.
+- Confirm customers can place cash-at-counter orders; online payments remain unavailable until the deferred PayMongo setup is completed.
 
 ### Run the Vercel function locally
 
@@ -77,7 +76,7 @@ npx vercel env pull .env.local
 npx vercel dev
 ```
 
-For local development without Vercel credentials, use the separate SQLite runner below; its data and behavior are not connected to Supabase.
+For local development without Vercel credentials, use the separate SQLite runner below; its data and behavior are not connected to Supabase. Copy `.env.example` to `.env`; PayMongo stays disabled by default.
 
 ## Run the SQLite version locally
 
@@ -99,3 +98,4 @@ For local table ordering, QR URLs use `/?table=05`; only registered active table
 - [PROJECT.md](PROJECT.md): product requirements and current scope
 - [ARCHITECTURE.md](ARCHITECTURE.md): runtime, database, and security decisions
 - [TASKS.md](TASKS.md): implementation and deployment status
+- [PAYMONGO_SETUP.md](PAYMONGO_SETUP.md): deferred PayMongo activation steps (not needed now)
