@@ -123,6 +123,10 @@ test("health and table QR endpoints report database readiness and active table Q
   assert.equal(health.status, 200);
   assert.deepEqual(health.body, { ready: true });
 
+  const categories = await request("/api/categories");
+  assert.equal(categories.status, 200);
+  assert.deepEqual(categories.body.map(category => category.name), ["Coffee", "Milk Tea", "Fruit Tea", "Soda", "Other"]);
+
   const qr = await request(`/api/tables/qr?number=05&token=${encodeURIComponent(tableToken)}`);
   assert.equal(qr.status, 200);
   assert.equal(qr.body.table, "05");

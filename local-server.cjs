@@ -148,7 +148,25 @@ db.exec("CREATE INDEX IF NOT EXISTS orders_branch_created_at_idx ON orders(branc
 function seed() {
   const now = new Date().toISOString();
   db.exec("INSERT OR IGNORE INTO roles (name) VALUES ('customer'),('staff'),('admin'),('kitchen')");
-  db.exec("INSERT OR IGNORE INTO categories (name,sort_order) VALUES ('Coffee',1),('Non-Coffee',2),('Pastries',3),('Meals',4)");
+  const insertCategory = db.prepare(`
+    INSERT INTO categories (name,sort_order) VALUES (?,?)
+    ON CONFLICT(name) DO UPDATE SET sort_order=excluded.sort_order
+  `);
+  for (const [name, sortOrder] of [["Coffee", 1], ["Milk Tea", 2], ["Fruit Tea", 3], ["Soda", 4], ["Other", 5]]) {
+    insertCategory.run(name, sortOrder);
+  }
+  const mergeLegacyCategory = db.prepare(`
+    UPDATE products SET category_id=? WHERE category_id=?
+  `);
+  const deleteLegacyCategory = db.prepare("DELETE FROM categories WHERE id=?");
+  for (const [legacyName, currentName] of [["Non-Coffee", "Milk Tea"], ["Pastries", "Other"], ["Meals", "Other"]]) {
+    const legacy = db.prepare("SELECT id FROM categories WHERE name=?").get(legacyName);
+    const current = db.prepare("SELECT id FROM categories WHERE name=?").get(currentName);
+    if (legacy && current) {
+      mergeLegacyCategory.run(current.id, legacy.id);
+      deleteLegacyCategory.run(legacy.id);
+    }
+  }
   const insertTable = db.prepare("INSERT OR IGNORE INTO tables (table_number,name,branch_id,active,qr_token) VALUES (?,?,?,1,?)");
   for (const [number, name] of [["05", "Dine In Area"], ["06", "Dine In Area"], ["10", "Window Table"]]) {
     insertTable.run(number, name, defaultBranch.id, crypto.randomUUID());
@@ -160,11 +178,11 @@ function seed() {
     const insert = db.prepare("INSERT INTO products (name,description,category_id,price,image_url,available,featured,stock) VALUES (?,?,?,?,?,?,?,?)");
     const cat = name => db.prepare("SELECT id FROM categories WHERE name=?").get(name).id;
     insert.run("Caramel Latte","Smooth espresso with caramel",cat("Coffee"),4.5,"",1,1,50);
-    insert.run("Matcha Latte","Premium Japanese matcha",cat("Non-Coffee"),5,"",1,1,50);
+    insert.run("Matcha Latte","Premium Japanese matcha",cat("Milk Tea"),5,"",1,1,50);
     insert.run("Cold Brew","12-hour slow-steeped coffee",cat("Coffee"),4.8,"",1,1,50);
-    insert.run("Butter Croissant","Butter-baked and flaky",cat("Pastries"),3.2,"",1,1,30);
+    insert.run("Butter Croissant","Butter-baked and flaky",cat("Other"),3.2,"",1,1,30);
     insert.run("Iced Americano","Espresso over ice",cat("Coffee"),3.9,"",1,0,40);
-    insert.run("Chicken Pesto","Grilled chicken, pesto and cheese",cat("Meals"),7.5,"",1,0,20);
+    insert.run("Chicken Pesto","Grilled chicken, pesto and cheese",cat("Other"),7.5,"",1,0,20);
   }
   const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
   const adminPassword = process.env.ADMIN_PASSWORD;
