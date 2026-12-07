@@ -61,6 +61,14 @@
       color:#6f4524;
       text-align:center;
     }
+    .brand-button {
+      padding:0;
+      border:0;
+      background:transparent;
+      font:inherit;
+      cursor:pointer;
+    }
+    .brand-button:focus-visible { outline:2px solid #6f4524; outline-offset:4px; border-radius:4px; }
     .brand-mark {
       width:45px;
       height:45px;
@@ -484,7 +492,7 @@
 
     <section class="screen" id="screen2">
       <header class="topbar">
-        <div class="brand"><div class="brand-mark">☕</div><div><strong>J.CRESCENT</strong><span>CAFE &amp; BAKERY</span></div></div>
+        <button class="brand brand-button" type="button" aria-label="Go to landing page" onclick="goToLanding()"><div class="brand-mark">☕</div><div><strong>J.CRESCENT</strong><span>CAFE &amp; BAKERY</span></div></button>
         <div class="table-chip" id="menuTableChip">TAKEOUT</div>
       </header>
       <div class="menu">
@@ -555,7 +563,7 @@
     </section>
 
     <section class="screen" id="screen7">
-      <header class="topbar"><div class="brand"><div class="brand-mark">☕</div><div><strong>J.CRESCENT</strong><span>COFFEE &amp; BAKERY</span></div></div></header>
+      <header class="topbar"><button class="brand brand-button" type="button" aria-label="Go to landing page" onclick="goToLanding()"><div class="brand-mark">☕</div><div><strong>J.CRESCENT</strong><span>COFFEE &amp; BAKERY</span></div></button></header>
       <div class="success"><div class="success-icon">✓</div><h1 id="confirmationHeading">Order received</h1><p id="confirmationMessage"></p><div class="success-number"><small>ORDER NUMBER</small><strong id="confirmationNumber"></strong></div><div class="inline-error hidden" id="confirmationPaymentError" role="alert"></div><button class="full-button hidden" id="retryPayMongoButton" onclick="retryPayMongoPayment()">CONTINUE TO PAYMENT</button><button class="full-button" onclick="openTracking()">TRACK MY ORDER</button></div>
     </section>
 
@@ -576,6 +584,7 @@
     try { cart=JSON.parse(localStorage.getItem("kape-cart")||"[]"); if(!Array.isArray(cart))cart=[]; } catch { cart=[]; }
 
     function showScreen(number){if(number===2)localStorage.setItem("kape-menu-opened","true");document.querySelectorAll(".screen").forEach(screen=>screen.classList.toggle("active",screen.id==="screen"+number));window.scrollTo(0,0);}
+    function goToLanding(){localStorage.removeItem("kape-menu-opened");showScreen(1);}
     function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]));}
     async function api(path,options={}){
       let response;
