@@ -522,7 +522,7 @@
     </section>
 
     <section class="screen" id="screen4">
-      <header class="topbar"><button class="back" onclick="backFromScreen()" aria-label="Back to menu">‹</button><strong>Order Summary</strong></header>
+      <header class="topbar"><button class="back" onclick="continueOrderingFromCart()" aria-label="Continue ordering" title="Continue ordering">‹</button><strong>Order Summary</strong></header>
       <div class="simple-content">
         <div id="cartItems"></div>
         <div class="checkout-section">
@@ -593,6 +593,7 @@
       if(target===1)localStorage.removeItem("kape-menu-opened");
       showScreen(target);
     }
+    function continueOrderingFromCart(){renderCart();showScreen(2);}
     function goToLanding(){localStorage.removeItem("kape-menu-opened");showScreen(1);}
     function escapeHtml(value){return String(value??"").replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]));}
     async function api(path,options={}){
