@@ -500,6 +500,31 @@ test("cancelling an unpaid order restores its reserved stock", async () => {
   assert.equal(db.prepare("SELECT stock FROM products WHERE id=2").get().stock, beforeStock);
 });
 
+test("order cancellation falls back when the expected-status RPC is missing from the schema cache", async () => {
+  const { cancelOrderWithExpectedStatus } = await import("../api/index.mjs");
+  const calls = [];
+  const service = {
+    async rpc(name, args) {
+      calls.push({ name, args });
+      return calls.length === 1 ? { error: { code: "PGRST202" } } : { error: null };
+    },
+  };
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = message => warnings.push(message);
+  try {
+    await cancelOrderWithExpectedStatus(service, { id: "order-1", status: "pending" });
+  } finally {
+    console.warn = originalWarn;
+  }
+
+  assert.deepEqual(calls, [
+    { name: "cancel_unpaid_order", args: { p_order_id: "order-1", p_expected_status: "pending" } },
+    { name: "cancel_unpaid_order", args: { p_order_id: "order-1" } },
+  ]);
+  assert.equal(warnings.length, 1);
+});
+
 test("health reports a clear error when a required database table is missing", async () => {
   db.exec("DROP TABLE order_status_history");
   const health = await request("/api/health");

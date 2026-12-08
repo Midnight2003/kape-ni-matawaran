@@ -47,11 +47,15 @@ function assertNoError(error) {
   throw Object.assign(new Error(message), { status });
 }
 
-async function cancelOrderWithExpectedStatus(service, order) {
-  const { error } = await service.rpc("cancel_unpaid_order", {
+export async function cancelOrderWithExpectedStatus(service, order) {
+  let { error } = await service.rpc("cancel_unpaid_order", {
     p_order_id: order.id,
     p_expected_status: order.status,
   });
+  if (error?.code === "PGRST202") {
+    console.warn("Expected-status cancellation RPC is unavailable; retrying with the legacy signature.");
+    ({ error } = await service.rpc("cancel_unpaid_order", { p_order_id: order.id }));
+  }
   if (error?.code === "P0001") {
     throw Object.assign(new Error(error.message), { status: 409 });
   }
