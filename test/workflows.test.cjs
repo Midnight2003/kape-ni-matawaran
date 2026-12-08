@@ -494,6 +494,10 @@ test("cancelling an unpaid order restores its reserved stock", async () => {
   assert.equal(cancelled.status, 200);
   assert.equal(cancelled.body.status, "cancelled");
   assert.equal(db.prepare("SELECT stock FROM products WHERE id=2").get().stock, beforeStock);
+
+  const repeatedCancel = await request(`/api/orders/${created.body.id}/cancel`, { method: "POST" });
+  assert.equal(repeatedCancel.status, 409);
+  assert.equal(db.prepare("SELECT stock FROM products WHERE id=2").get().stock, beforeStock);
 });
 
 test("health reports a clear error when a required database table is missing", async () => {
