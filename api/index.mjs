@@ -47,6 +47,17 @@ function assertNoError(error) {
   throw Object.assign(new Error(message), { status });
 }
 
+async function cancelOrderWithExpectedStatus(service, order) {
+  const { error } = await service.rpc("cancel_unpaid_order", {
+    p_order_id: order.id,
+    p_expected_status: order.status,
+  });
+  if (error?.code === "P0001") {
+    throw Object.assign(new Error(error.message), { status: 409 });
+  }
+  assertNoError(error);
+}
+
 async function getOrder(service, id) {
   const { data: order, error } = await service.from("orders")
     .select("*, tables(table_number), branches(name)")
@@ -459,8 +470,7 @@ async function handle(request) {
     if (order.status !== "pending") return json({ error: "Only pending orders can be cancelled" }, 409);
     if (order.payment_status === "paid") return json({ error: "A paid order cannot be cancelled" }, 409);
     await cancelOrderPayment(service, order);
-    const { error } = await service.rpc("cancel_unpaid_order", { p_order_id: order.id });
-    assertNoError(error);
+    await cancelOrderWithExpectedStatus(service, order);
     return json(await getOrder(service, order.id));
   }
   if (orderMatch && method === "GET") {
@@ -489,8 +499,7 @@ async function handle(request) {
         return json({ error: "Orders with a paid or active payment cannot be rejected or cancelled" }, 409);
       }
       await cancelOrderPayment(staffService, order);
-      const { error: cancelError } = await staffService.rpc("cancel_unpaid_order", { p_order_id: order.id });
-      assertNoError(cancelError);
+      await cancelOrderWithExpectedStatus(staffService, order);
       if (body.status === "rejected") {
         const { data: updated, error: updateError } = await staffService.from("orders")
           .update({ status: "rejected", updated_at: new Date().toISOString() })
