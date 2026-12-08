@@ -525,6 +525,35 @@ test("order cancellation falls back when the expected-status RPC is missing from
   assert.equal(warnings.length, 1);
 });
 
+test("customer cancellation accepts a POST with no JSON body", async () => {
+  const { default: api } = await import("../api/index.mjs");
+  const envKeys = [
+    "SUPABASE_URL",
+    "SUPABASE_SECRET_KEY",
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "SUPABASE_PUBLISHABLE_KEY",
+    "SUPABASE_ANON_KEY",
+  ];
+  const previousEnv = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
+  const originalError = console.error;
+  for (const key of envKeys) delete process.env[key];
+  console.error = () => {};
+  try {
+    const response = await api.fetch(new Request(
+      "http://localhost/api/orders/76a8a5e7-b9b5-4825-8983-431ab5621e45/cancel",
+      { method: "POST" },
+    ));
+    assert.equal(response.status, 503);
+    assert.match((await response.json()).error, /Database service is not configured/);
+  } finally {
+    for (const key of envKeys) {
+      if (previousEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = previousEnv[key];
+    }
+    console.error = originalError;
+  }
+});
+
 test("health reports a clear error when a required database table is missing", async () => {
   db.exec("DROP TABLE order_status_history");
   const health = await request("/api/health");

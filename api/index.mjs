@@ -219,8 +219,11 @@ async function handle(request) {
   const method = request.method.toUpperCase();
   let body = {};
   if (method !== "GET" && method !== "HEAD" && route !== "payments/webhook") {
-    try { body = await request.json(); }
-    catch { return json({ error: "Request body must be valid JSON" }, 400); }
+    const rawBody = await request.text();
+    if (rawBody.trim()) {
+      try { body = JSON.parse(rawBody); }
+      catch { return json({ error: "Request body must be valid JSON" }, 400); }
+    }
   }
 
   if (method === "GET" && route === "health") {
